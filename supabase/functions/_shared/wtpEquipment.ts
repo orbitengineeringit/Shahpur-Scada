@@ -26,6 +26,10 @@ const aliases: Record<string,string> = {
   PT1:'PUMP1_PT', PT2:'PUMP2_PT', CWR_LT_SCALED:'CWT', BACKWASH_LT_SCALED:'BACKWASH_TANK',
   RAW_TURBIDITY_SCALED:'TURBIDITY_INLET', CWR_PH_SCALED:'PUMP_PH', CWR_TURBIDITY_SCALED:'PUMP_TURBIDITY',
   CWR_CHLORINE_SCALED:'PUMP_CHLORINE', ROF_SCALED:'ROF_FB1', LOH_SCALED:'LOH_FB1', LOH02_SCALED:'LOH_FB2',
+  PT_1:'PUMP1_PT', PT_2:'PUMP2_PT', PT_3:'PUMP_HOUSE_PT',
+  CWR_LT:'CWT', CWR_LEVEL:'CWT', BW_LT:'BACKWASH_TANK', BW_LEVEL:'BACKWASH_TANK',
+  CWR_TB:'PUMP_TURBIDITY', CWR_PH:'PUMP_PH', CWR_CL:'PUMP_CHLORINE',
+  CLR_EFM_FLOW:'OUTLET_FLOW', FLOW_OUT:'OUTLET_FLOW', CLR_EFM:'TOTALIZER', TOTALIZER_OUT:'TOTALIZER',
   CWR_PUMP1_RUN_FB:'MOTOR1_INDACTOR', CWR_PUMP1_TRIP_FB:'MOTOR1_TRIP',
   CWR_PUMP2_RUN_FB:'MOTOR2_INDACTOR', CWR_PUMP2_TRIP_FB:'MOTOR2_TRIP', ALUM_AG02_TRIP_FB:'ALUM_AG02TRIP_FB',
 };
@@ -47,30 +51,23 @@ export function resolveWtpMotorFeedback(run: unknown, trip: unknown, sameSample:
 
 const binary = new Set([...wtpAdditionalSensors.filter(s => s.type === 'digital').map(s => s.mqttKey),
   'MOTOR1_INDACTOR','MOTOR1_TRIP','MOTOR2_INDACTOR','MOTOR2_TRIP']);
-// The WTP equipment envelope repeats these measurements with zero placeholders.
-const zeroPlaceholderMeasurements = new Set([
-  'PUMP1_PT', 'PUMP2_PT', 'PT3', 'CWT', 'BACKWASH_TANK', 'OCFM_SCALED',
-  'RAW_PH_SCALED', 'TURBIDITY_INLET', 'PUMP_PH', 'PUMP_TURBIDITY', 'PUMP_CHLORINE',
-  'ROF_FB1', 'LOH_FB1', 'LOH_FB2',
-]);
 export const WTP_INVALID_FEEDBACK = 'invalid-wtp-feedback';
 
 export function normalizeWtpFields(entries: Iterable<[string,unknown]>): Record<string,number | string> {
   const result: Record<string,number | string> = Object.create(null);
   for (const [name,raw] of entries) {
     if (!name) continue;
-    const key = canonical(name.toUpperCase());
+    const key = canonical(name.trim().toUpperCase());
     const value = typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '') ? Number(raw) : NaN;
     const bad = !Number.isFinite(value) || (binary.has(key) && value !== 0 && value !== 1)
-      || (['LOH_SCALED','LOH02_SCALED'].includes(name.toUpperCase()) && (value < 0 || value > 100));
+      || ((key === 'LOH_FB1' || key === 'LOH_FB2') && Math.abs(value) > 100);
     const previous = result[key];
     if (bad || previous === WTP_INVALID_FEEDBACK) {
       result[key] = WTP_INVALID_FEEDBACK;
-    } else if (previous === undefined || previous === value) {
+    // Repeated WTP registers use zero as a placeholder. A lone zero remains a reading.
+    } else if (previous === undefined || previous === 0 || previous === value) {
       result[key] = value;
-    } else if (zeroPlaceholderMeasurements.has(key) && (previous === 0 || value === 0)) {
-      result[key] = previous === 0 ? value : previous;
-    } else {
+    } else if (value !== 0) {
       result[key] = WTP_INVALID_FEEDBACK;
     }
   }

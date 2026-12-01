@@ -153,8 +153,8 @@ export const WTP_SENSORS: ShahpurSensor[] = [
   { id: 'WTP-TEM', mqttKey: 'CWR_TEM', label: 'Outlet Temperature', unit: '°C', min: 0, max: 60, section: 'wtp', subsection: 'outlet', type: 'analog', instrumentType: 'temperature', pendingCommissioning: true, notInstalled: true },
   // Filter Bed sensors — real data from slave_id=1
   { id: 'WTP-ROF-FB1', mqttKey: 'ROF_FB1', label: 'Rate of Flow (Filter Bed 1)', unit: 'm³/hr', min: 0, max: 200, section: 'wtp', subsection: 'filter', type: 'analog', instrumentType: 'flow' },
-  { id: 'WTP-LOH-FB1', mqttKey: 'LOH_FB1', label: 'Loss of Head (FB1)', unit: '%', min: 0, max: 100, section: 'wtp', subsection: 'filter', type: 'analog', instrumentType: 'lt' },
-  { id: 'WTP-LOH-FB2', mqttKey: 'LOH_FB2', label: 'Loss of Head (FB2)', unit: '%', min: 0, max: 100, section: 'wtp', subsection: 'filter', type: 'analog', instrumentType: 'lt' },
+  { id: 'WTP-LOH-FB1', mqttKey: 'LOH_FB1', label: 'Loss of Head (FB1)', unit: '%', min: -100, max: 100, section: 'wtp', subsection: 'filter', type: 'analog', instrumentType: 'lt' },
+  { id: 'WTP-LOH-FB2', mqttKey: 'LOH_FB2', label: 'Loss of Head (FB2)', unit: '%', min: -100, max: 100, section: 'wtp', subsection: 'filter', type: 'analog', instrumentType: 'lt' },
   // HT Pumps — now directly driven by PLC digital outputs
   { id: 'WTP-Pump1', mqttKey: 'MOTOR1_INDACTOR', label: 'HT Pump 1', unit: '', min: 0, max: 1, section: 'wtp', type: 'digital', instrumentType: 'pump' },
   { id: 'WTP-Pump2', mqttKey: 'MOTOR2_INDACTOR', label: 'HT Pump 2', unit: '', min: 0, max: 1, section: 'wtp', type: 'digital', instrumentType: 'pump' },

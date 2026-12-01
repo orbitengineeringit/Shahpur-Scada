@@ -444,9 +444,7 @@ export const useMqttTagSync = (
       alarmActiveSince.current.delete(`${sensorId}-Disconnect`);
 
       // Signal Validation: normalizeTelemetryValue returns sanitized value clamped to valid bounds
-      let processedValue = value;
-      const normalizedValue = normalizeTelemetryValue(processedValue, sensor);
-      const validatedValue = normalizedValue ?? processedValue;
+      const validatedValue = normalizeTelemetryValue(value, sensor);
 
       const isNaNOrInfinite = rawValue === WTP_INVALID_FEEDBACK || !Number.isFinite(validatedValue);
       if (isNaNOrInfinite) {
@@ -472,10 +470,11 @@ export const useMqttTagSync = (
 
       alarmActiveSince.current.delete(`${sensorId}-SignalFault`);
 
-      // --- MLTCV Layer 1: Rate-of-Change (ROC) Sensor Limiter ---
+      // Keep validated WTP register readings consistent with the cloud collector.
+      // Other stations retain the rate-of-change limiter.
       const prevVal = existingTag ? existingTag.value : null;
       let rawValueAdjusted = validatedValue;
-      if (sensor.subsection !== 'OHT-2' && prevVal !== null && existingTag.status === 'connected') {
+      if (section !== 'wtp' && sensor.subsection !== 'OHT-2' && prevVal !== null && existingTag.status === 'connected') {
         const delta = Math.abs(validatedValue - prevVal);
         if (sensor.instrumentType === 'pt' || sensor.instrumentType === 'combined_pt') {
           if (delta > 3.0) { // Clamping instantaneous spikes > 3.0 Bar

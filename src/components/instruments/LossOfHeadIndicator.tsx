@@ -5,7 +5,7 @@ interface LossOfHeadIndicatorProps {
   label: string;
 }
 
-/** Differential head-loss transmitter display, scaled directly from 0–100%. */
+/** Differential head-loss transmitter display with a signed numeric readout. */
 const LossOfHeadIndicator: React.FC<LossOfHeadIndicatorProps> = ({ value, label }) => {
   const percent = Math.min(100, Math.max(0, value ?? 0));
   const color = value === null ? 'hsl(var(--muted-foreground))' : percent >= 85
@@ -17,7 +17,7 @@ const LossOfHeadIndicator: React.FC<LossOfHeadIndicatorProps> = ({ value, label 
 
   return (
     <div className="flex w-full max-w-[230px] flex-col items-center gap-2">
-      <svg viewBox="0 0 220 150" className="h-auto w-full drop-shadow-sm" role="img" aria-label={value === null ? label : `${label}: ${percent.toFixed(1)} percent`}>
+      <svg viewBox="0 0 220 150" className="h-auto w-full drop-shadow-sm" role="img" aria-label={value === null ? label : `${label}: ${value.toFixed(1)} percent`}>
         <defs>
           <linearGradient id={`loh-column-${label.replace(/\W/g, '')}`} x1="0" y1="1" x2="0" y2="0">
             <stop offset="0%" stopColor="hsl(199 89% 48%)" />
@@ -41,14 +41,14 @@ const LossOfHeadIndicator: React.FC<LossOfHeadIndicatorProps> = ({ value, label 
         <path d="M66 78 H86 M134 78 H154" stroke="hsl(var(--muted-foreground))" strokeWidth="4" strokeLinecap="round" />
         <circle cx="110" cy="78" r="28" fill="hsl(var(--card))" stroke="hsl(var(--border))" strokeWidth="3" />
         <text x="110" y="75" textAnchor="middle" fill={color} fontSize="22" fontWeight="900" fontFamily="ui-monospace, monospace">
-          {value === null ? '—' : percent.toFixed(1)}
+          {value?.toFixed(1) ?? '—'}
         </text>
         <text x="110" y="91" textAnchor="middle" className="fill-muted-foreground" fontSize="10" fontWeight="800">%</text>
 
         <text x="47" y="139" textAnchor="middle" className="fill-muted-foreground" fontSize="8" fontWeight="700">UPSTREAM</text>
         <text x="173" y="139" textAnchor="middle" className="fill-muted-foreground" fontSize="8" fontWeight="700">DOWNSTREAM</text>
       </svg>
-      {value !== null && <span className="rounded-full px-2.5 py-1 text-[10px] font-bold tracking-wide" style={{ color, backgroundColor: `color-mix(in srgb, ${color} 12%, transparent)` }}>
+      {value !== null && value >= 0 && <span className="rounded-full px-2.5 py-1 text-[10px] font-bold tracking-wide" style={{ color, backgroundColor: `color-mix(in srgb, ${color} 12%, transparent)` }}>
         {status}
       </span>}
     </div>

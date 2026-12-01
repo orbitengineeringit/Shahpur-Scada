@@ -934,14 +934,19 @@ test('WTP zero placeholders only yield to one valid measurement, regardless of p
     const decoded = sharedWtp.normalizeWtpFields(entries);
     for (const [key, value] of Object.entries({
       PUMP2_PT: 0.0844, PT3: 1.0065, CWT: 43.5203, BACKWASH_TANK: 48.9161,
-      TURBIDITY_INLET: 10, LOH_FB1: 11.7082, ROF_FB1: 55.2368, LOH_FB2: invalid,
-      PUMP1_PT: 0, OUTLET_FLOW: 0, TOTALIZER: 0, FLASH_MIXER_RUN_FB: invalid,
+      TURBIDITY_INLET: 10, LOH_FB1: 11.7082, ROF_FB1: 55.2368, LOH_FB2: -4.3061,
+      PUMP1_PT: 0, OUTLET_FLOW: 0, TOTALIZER: 0, FLASH_MIXER_RUN_FB: 1,
       RECYCLE_PUMP02_RUN_FB: 1, RECYCLE_PUMP02_TRIP_FB: 1,
       VALVE4_OPEN_FB: 1, VALVE4_CLOSE_FB: 0,
     })) assert.equal(decoded[key], value, key);
     const rows = new Map(map('wtp', decoded).map(row => [row.tag_id, row]));
     assert.equal(rows.get('WTP-LT-CW').value, 43.52);
     assert.equal(rows.get('WTP-ROF-FB1').quality, 'good');
+    const headLoss = rows.get('WTP-LOH-FB2');
+    assert.equal(headLoss.value, -4.31);
+    assert.equal(headLoss.quality, 'good');
+    const tag = load('src/config/shahpurSensors.ts').exports.WTP_SENSORS.find(s => s.id === headLoss.tag_id);
+    assert.equal(wtpLive.readWtpTelemetry(cloud.applyCloudReading(tag, headLoss)).value, -4.31);
   }
   const conflicts = sharedWtp.normalizeWtpFields([
     ['PT2', '0'], ['PT2', '1'], ['PT2', '2'], ['PT2', '0'],
@@ -949,20 +954,20 @@ test('WTP zero placeholders only yield to one valid measurement, regardless of p
   ]);
   assert.equal(conflicts.PUMP2_PT, invalid);
   assert.equal(conflicts.PT3, invalid);
-  assert.equal(conflicts.TOTALIZER, invalid);
+  assert.equal(conflicts.TOTALIZER, 10);
 });
 
-test('WTP preserves distinct RUN/TRIP bits while rejecting duplicate disagreement and invalid feedback', () => {
+test('WTP chooses the asserted duplicate bit while preserving separate feedback and faulting impossible values', () => {
   const decoded = sharedWtp.decodeWtpEquipment('{"equipment_data":{' +
     '"RECYCLE_PUMP02_RUN_FB":1,"RECYCLE_PUMP02_TRIP_FB":1,"VALVE4_OPEN_FB":1,"VALVE4_CLOSE_FB":1,' +
     '"AIR_BLOWER_RUN_FB":1,"AIR_BLOWER_TRIP_FB":1,"AIR_BLOWER_RUN_FB":0,"AIR_BLOWER_TRIP_FB":0,' +
-    '"VALVE5_OPEN_FB":0,"VALVE5_CLOSE_FB":0,"LOH02_SCALED":-4.0116,' +
+    '"VALVE5_OPEN_FB":0,"VALVE5_CLOSE_FB":0,"LOH02_SCALED":-104.0116,"SLDP_PUMP_RUN_FB":2,' +
     '"ALUM_AG02_RUN_FB":1,"ALUM_AG02TRIP_FB":1,"CWR_PUMP1_RUN_FB":0,"CWR_PUMP1_TRIP_FB":0}}');
   const rows = new Map(map('wtp',decoded).map(row => [row.tag_id,row]));
-  for (const key of ['VALVE4_OPEN_FB','VALVE4_CLOSE_FB','AIR_BLOWER_RUN_FB','AIR_BLOWER_TRIP_FB','LOH-FB2']) {
+  for (const key of ['VALVE4_OPEN_FB','VALVE4_CLOSE_FB','SLDP_PUMP_RUN_FB','LOH-FB2']) {
     assert.equal(rows.get('WTP-'+key).quality,'fault',key);
   }
-  for (const key of ['RECYCLE_PUMP02_RUN_FB','RECYCLE_PUMP02_TRIP_FB','ALUM_AG02_RUN_FB','ALUM_AG02TRIP_FB']) {
+  for (const key of ['RECYCLE_PUMP02_RUN_FB','RECYCLE_PUMP02_TRIP_FB','ALUM_AG02_RUN_FB','ALUM_AG02TRIP_FB','AIR_BLOWER_RUN_FB','AIR_BLOWER_TRIP_FB']) {
     assert.equal(rows.get('WTP-'+key).quality,'good',key);
     assert.equal(rows.get('WTP-'+key).value,1,key);
   }
@@ -972,6 +977,20 @@ test('WTP preserves distinct RUN/TRIP bits while rejecting duplicate disagreemen
   }
   const fixed = sharedWtp.decodeWtpEquipment('{"equipment_data":{"RECYCLE_PUMP02_RUN_FB":1,"RECYCLE_PUMP02_TRIP_FB":0,"LOH02_SCALED":"2.50","LOH02_SCALED":2.5}}');
   assert.ok(map('wtp',fixed).every(row=>row.quality==='good'));
+});
+
+test('WTP outlet aliases and named banks resolve to one reading per instrument', () => {
+  for (const packet of [
+    '{"equipment_data":{"OUTLET_FLOW":0,"CLR_EFM":9557},"equipment_data":{"FLOW_OUT":23.7,"TOTALIZER_OUT":0}}',
+    '{"equipment_data":{"FLOW_OUT":23.7,"TOTALIZER_OUT":0},"equipment_data":{"OUTLET_FLOW":0,"CLR_EFM":9557}}',
+    '{"OUTLET_FLOW":23.7,"OUTLET_FLOW":0,"TOTALIZER":0,"TOTALIZER":9557}',
+  ]) {
+    const rows = map('wtp', sharedWtp.decodeWtpEquipment(packet));
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.tag_id, row.value])), {
+      'WTP-Flow-OUT': 23.7, 'WTP-Totalizer-OUT': 9557,
+    });
+    assert.ok(rows.every(row => row.quality === 'good'));
+  }
 });
 
 test('every additional WTP feedback field has a matching database definition', () => {
