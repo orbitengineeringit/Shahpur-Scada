@@ -523,7 +523,7 @@ export const useMqttTagSync = (
         roundedValue = Math.round(rawValueAdjusted * 10) / 10;
       }
 
-      const displayValue = sensor.subsection === 'OHT-2' ? validatedValue : roundedValue;
+      const displayValue = section === 'wtp' || sensor.subsection === 'OHT-2' ? validatedValue : roundedValue;
       latestValues.set(sensorId, displayValue);
 
       // --- MLTCV Layer 3: Level vs Flow Validation (Echo Jitter Protection) ---

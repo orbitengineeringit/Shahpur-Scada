@@ -993,6 +993,21 @@ test('WTP outlet aliases and named banks resolve to one reading per instrument',
   }
 });
 
+test('WTP direct and persisted readings use the same precision and range rules', () => {
+  const sensors = load('src/config/shahpurSensors.ts').exports.WTP_SENSORS;
+  const decoded = sharedWtp.decodeWtpEquipment('{"OUTLET_FLOW":0,"CLR_EFM_FLOW":0.036,"CWR_TURBIDITY_SCALED":0.044,"CWR_TURBIDITY_SCALED":0,"LOH02_SCALED":-4.3061,"LOH_FB2":0,"BACKWASH_TANK":100.886}');
+  const persisted = new Map(map('wtp', decoded).map(row => [row.tag_id, row]));
+  for (const [id, expected] of Object.entries({
+    'WTP-Flow-OUT': 0.04, 'WTP-TA': 0.04, 'WTP-LOH-FB2': -4.31, 'WTP-LT-BW': 100,
+  })) {
+    const sensor = sensors.find(sensor => sensor.id === id);
+    const row = persisted.get(id);
+    assert.equal(quality.normalizeTelemetryValue(decoded[sensor.mqttKey], sensor), expected, id);
+    assert.equal(row.value, expected, id);
+    assert.equal(cloud.applyCloudReading(sensor, row).value, expected, id);
+  }
+});
+
 test('every additional WTP feedback field has a matching database definition', () => {
   const migration = fs.readFileSync('supabase/migrations/20261125010000_wtp_equipment_feedback.sql','utf8');
   for (const sensor of sharedWtp.wtpAdditionalSensors) {

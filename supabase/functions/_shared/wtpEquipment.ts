@@ -49,6 +49,19 @@ export function resolveWtpMotorFeedback(run: unknown, trip: unknown, sameSample:
   if (run === 0) return trip === 1 && sameSample ? 'Trip' : 'Off';
 }
 
+export function normalizeWtpReading(value: number, range: {
+  min: number; max: number; unit?: string; instrumentType?: string;
+}): number {
+  if (!Number.isFinite(value) || (value < 0 && range.min >= 0) || value > 100_000_000) return 0;
+  const reading = Number(value.toFixed(2));
+  if (reading >= range.min && reading <= range.max) return reading;
+  const isLevel = range.unit === '%' && (range.instrumentType === 'lt' || range.instrumentType === 'fcv');
+  if (isLevel && reading >= range.min - 2 && reading <= range.max + 2) {
+    return Math.min(range.max, Math.max(range.min, reading));
+  }
+  return 0;
+}
+
 const binary = new Set([...wtpAdditionalSensors.filter(s => s.type === 'digital').map(s => s.mqttKey),
   'MOTOR1_INDACTOR','MOTOR1_TRIP','MOTOR2_INDACTOR','MOTOR2_TRIP']);
 export const WTP_INVALID_FEEDBACK = 'invalid-wtp-feedback';

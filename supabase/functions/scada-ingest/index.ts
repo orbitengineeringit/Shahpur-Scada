@@ -1,6 +1,6 @@
 /// <reference path="./deno.d.ts" />
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, resolveWtpMotorFeedback, WTP_INVALID_FEEDBACK, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
+import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, normalizeWtpReading, resolveWtpMotorFeedback, WTP_INVALID_FEEDBACK, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
 import mqtt from "npm:mqtt@5.10.4";
 
 const corsHeaders = {
@@ -49,6 +49,7 @@ function sanitizeRtuValue(val: number | null | undefined, allowNegative: boolean
 }
 
 function normalizeSensorValue(sensor: Sensor, value: number): number {
+  if (sensor.section === 'wtp') return normalizeWtpReading(value, sensor);
   if (!Number.isFinite(value)) return 0.0;
   const allowNegative = sensor.min < 0;
   const sanitized = sanitizeRtuValue(value, allowNegative);

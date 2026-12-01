@@ -1,4 +1,5 @@
 import type { TagData } from '@/contexts/ScadaContext';
+import { normalizeWtpReading } from '../../supabase/functions/_shared/wtpEquipment';
 
 /**
  * The RTUs normally publish about every 20 seconds, but cellular delivery can
@@ -39,6 +40,7 @@ export const normalizeTelemetryValue = (
   range: EngineeringRange,
 ): number => {
   if (range.id?.startsWith('OHT2-')) return Number(value);
+  if (range.id?.startsWith('WTP-')) return normalizeWtpReading(Number(value), range);
   const allowNegative = range.min !== undefined && range.min < 0;
   const sanitized = sanitizeRtuValue(value, allowNegative);
   if (sanitized >= range.min && sanitized <= range.max) return sanitized;
