@@ -21,7 +21,7 @@ const KwBar: React.FC<KwBarProps> = ({ value, max, unit }) => {
 
   return (
     <div className="flex flex-col items-center gap-1">
-      <svg width="100%" height="auto" viewBox="0 0 90 110" className="drop-shadow-md max-w-[180px]">
+      <svg width="100%" viewBox="0 0 90 110" className="h-auto drop-shadow-md max-w-[180px]">
         {/* Outer casing */}
         <rect x="5" y="2" width="80" height="106" rx="5"
           fill="hsl(var(--secondary))" stroke="hsl(var(--border))" strokeWidth="1.5" />

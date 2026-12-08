@@ -10,7 +10,7 @@ const ValveIcon: React.FC<ValveIconProps> = ({ isOpen, size = 60 }) => {
 
   return (
     <div className="flex flex-col items-center justify-center gap-2 w-full">
-      <svg width="100%" height="auto" viewBox="0 0 48 48" className="transition-all duration-500" style={{ maxWidth: `${size + 40}px` }}>
+      <svg width="100%" viewBox="0 0 48 48" className="h-auto transition-all duration-500" style={{ maxWidth: `${size + 40}px` }}>
         <defs>
           <filter id="valve-glow">
             <feGaussianBlur in="SourceGraphic" stdDeviation="1.5" result="blur" />

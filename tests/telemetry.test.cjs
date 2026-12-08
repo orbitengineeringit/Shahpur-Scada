@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
@@ -12,7 +13,8 @@ function load(file, stubs = {}, extra = {}) {
   }).outputText;
   const exports = {};
   if (file !== 'supabase/functions/_shared/wtpEquipment.ts' && !sharedWtp) sharedWtp = load('supabase/functions/_shared/wtpEquipment.ts').exports;
-  stubs = { '../_shared/wtpEquipment.ts':sharedWtp, '../../supabase/functions/_shared/wtpEquipment':sharedWtp, ...stubs };
+  stubs = { '../_shared/wtpEquipment.ts':sharedWtp, '../../supabase/functions/_shared/wtpEquipment':sharedWtp,
+    '../_shared/scadaAlertEvidence.ts':{}, ...stubs };
   const context = vm.createContext({exports,require:name=>name in stubs ? stubs[name] : (name.startsWith('@/') ? {} : require(name)),
     console,Date,Map,Set,Number,JSON,Promise,setTimeout,clearTimeout,...extra});
   vm.runInContext(code,context,{filename:file});
@@ -24,8 +26,9 @@ const cloud = load('src/hooks/useCloudTelemetrySync.ts',{
 }).exports;
 const backend = load('supabase/functions/scada-ingest/index.ts',{
   'https://esm.sh/@supabase/supabase-js@2.45.0':{},'npm:mqtt@5.10.4':{},
+  '../_shared/scadaAlertEvidence.ts':{},
 },{Deno:{env:{get:()=>undefined},serve:()=>{}}}).context;
-const {mapReadings,parsePayload,SENSORS,topicSetup} = vm.runInContext('({mapReadings,parsePayload,SENSORS,topicSetup})',backend);
+const {mapReadings,parsePayload,mergePacketFields,SENSORS,topicSetup} = vm.runInContext('({mapReadings,parsePayload,mergePacketFields,SENSORS,topicSetup})',backend);
 const map = (section,payload,subsection) => mapReadings({section,subsection,payload,topic:'test',timestamp:new Date()});
 const tag={id:'WTP-LT-BW',value:40,min:0,max:100,unit:'%',instrumentType:'lt',status:'connected',lastDataTime:new Date('2026-09-19T12:00:00Z')};
 
@@ -63,6 +66,101 @@ test('explicit instrument errors remain faults and out-of-range readings still s
 });
 test('configured legacy topic does not remove commissioned intake path',()=>{
   assert.equal(topicSetup({intake_topic:'legacy/intake'}).topicToSection.get('sahpur/intake/plc01/update').section,'intake');
+});
+test('malformed JSON and duplicate JSON members cannot introduce false zero readings', () => {
+  assert.equal(parsePayload('{"RLT_ACT":22,"RLT_ACT":0}').length, 0);
+  assert.equal(parsePayload('{"RLT_ACT":22} {"RLT_ACT":0').length, 0);
+  const registers = parsePayload(JSON.stringify({ r_data: [
+    { name: 'RLT_ACT', value: 22 }, { name: 'rlt_act', value: 0 },
+    { name: '  ', value: 0 }, { name: 'PUMP1_PT1_ACT', value: 2 },
+    { name: 'PUMP2_PT2_ACT' },
+  ] }));
+  const payload = mergePacketFields(registers.flatMap(record => Object.entries(record)));
+  assert.deepEqual(Object.fromEntries(Object.entries(payload)), { PUMP1_PT1_ACT: 2 });
+  assert.deepEqual(Array.from(map('intake', payload), row => row.tag_id).sort(), ['INT-PT1', 'INT-Pump1']);
+});
+test('alert evidence uses signed engineering values and keeps existing valid SCADA display calculations', () => {
+  const evidence = {};
+  const readings = mapReadings({ section: 'intake', topic: 'test', timestamp: new Date(), payload: {
+    PUMP1_PT1_ACT: -0.1, RLT_ACT: '  ', INLETTOTLIZER1: 1, INLETTOTLIZER2: 65,
+  } }, evidence);
+  const displayed = new Map(Array.from(readings, row => [row.tag_id, row]));
+  assert.equal(evidence['INT-PT1'], -0.1);
+  assert.equal(displayed.get('INT-PT1').value, 0);
+  assert.equal(evidence['INT-Totalizer-IN'], 656);
+  assert.equal(displayed.get('INT-Totalizer-IN').value, 656);
+  assert.notEqual(displayed.get('INT-LT')?.value, 0);
+});
+test('collector rejects retained packets and uses local receive time for live observations', async () => {
+  const client = Object.assign(new EventEmitter(), {
+    subscribe: (_topics, _options, callback) => callback(null, [{ qos: 0 }]),
+    end: () => {},
+  });
+  const mqtt = { connect() {
+    queueMicrotask(() => {
+      const topic = 'sahpur/intake/plc01/update';
+      client.emit('connect');
+      client.emit('message', topic, Buffer.from('{"PUMP1_PT1_ACT":10}'), { retain: true });
+      client.emit('message', topic, Buffer.from('{"PUMP1_PT1_ACT":2,"timestamp":"2099-01-01"}'), { retain: false });
+    });
+    return client;
+  } };
+  const { context } = load('supabase/functions/scada-ingest/index.ts', {
+    'https://esm.sh/@supabase/supabase-js@2.45.0': {}, 'npm:mqtt@5.10.4': { default: mqtt },
+    '../_shared/scadaAlertEvidence.ts': {},
+  }, { Deno: { env: { get: () => undefined }, serve: () => {} }, crypto: require('node:crypto').webcrypto,
+    console: { log() {}, error() {} } });
+  const collectSnapshot = vm.runInContext('collectSnapshot', context);
+  const started = Date.now();
+  const records = await collectSnapshot(null, 25);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].payload.PUMP1_PT1_ACT, 2);
+  assert.ok(records[0].timestamp.getTime() >= started && records[0].timestamp.getTime() <= Date.now());
+});
+test('collector records valid SCADA data even when the separate alert evidence RPC fails', async () => {
+  const client = Object.assign(new EventEmitter(), {
+    subscribe: (_topics, _options, callback) => callback(null, [{ qos: 0 }]), end: () => {},
+  });
+  const mqtt = { connect() {
+    queueMicrotask(() => {
+      client.emit('connect');
+      client.emit('message', 'sahpur/intake/plc01/update', Buffer.from('{"PUMP1_PT1_ACT":-0.1}'), { retain: false });
+    });
+    return client;
+  } };
+  const telemetry = [];
+  const evidence = [];
+  const runStatuses = [];
+  const notices = [];
+  const clientDb = {
+    from: table => ({
+      upsert: () => ({ error: null }),
+      update: record => ({ eq: () => { runStatuses.push({ table, status: record.status }); return { error: null }; } }),
+    }),
+    rpc: (name, args) => {
+      if (name === 'ingest_telemetry') {
+        telemetry.push(args.readings);
+        return { data: args.readings.length, error: null };
+      }
+      assert.equal(name, 'scada_alert_record_packet');
+      assert.equal(telemetry.length, 1);
+      evidence.push(args);
+      return { abortSignal: () => Promise.reject(new Error('test alert write failure')) };
+    },
+  };
+  const { context } = load('supabase/functions/scada-ingest/index.ts', {
+    'https://esm.sh/@supabase/supabase-js@2.45.0': {}, 'npm:mqtt@5.10.4': { default: mqtt },
+    '../_shared/scadaAlertEvidence.ts': { completeAnalogEvidence: () => ({ allZero: false, signatureInput: null }) },
+  }, { Deno: { env: { get: () => undefined }, serve: () => {} }, crypto: require('node:crypto').webcrypto,
+    TextEncoder, AbortSignal, setTimeout: (callback, milliseconds) => setTimeout(callback, Math.min(milliseconds, 20)),
+    console: { log() {}, warn: message => notices.push(message), error: message => notices.push(message) } });
+  await vm.runInContext('runCollector', context)(clientDb, null, 'collector-fixture');
+  assert.equal(telemetry.length, 1);
+  assert.equal(telemetry[0][0].value, 0);
+  assert.equal(evidence.length, 1);
+  assert.equal(evidence[0].p_readings['INT-PT1'], -0.1);
+  assert.deepEqual(runStatuses.map(run => run.status), ['connected', 'receiving', 'completed']);
+  assert.deepEqual(notices, ['SCADA alert evidence unavailable for this collector run']);
 });
 test('cloud response cannot roll values or timestamps backwards',()=>{
   assert.equal(cloud.applyCloudReading(tag,{value:12,quality:'good',received_at:'2026-09-19T11:59:00Z'},Date.parse('2026-09-19T12:00:10Z')),tag);

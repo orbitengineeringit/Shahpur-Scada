@@ -1,0 +1,99 @@
+{
+  "siteName": "Shahpur",
+  "timing": {
+    "warmupMinutes": 15,
+    "offlineGraceMinutes": 15,
+    "warningMinutes": 20,
+    "criticalHours": 6,
+    "criticalReminderHours": 24,
+    "recoveryStableMinutes": 10,
+    "flapTransitions": 3,
+    "flapWindowMinutes": 120,
+    "faultConsecutive": 3,
+    "faultMinutes": 3,
+    "freezeHours": 4,
+    "zeroCollapseConsecutive": 3,
+    "digestHour": 9,
+    "digestMinute": 12,
+    "digestEndMinute": 35
+  },
+  "stations": {
+    "intake": {
+      "name": "Intake Well",
+      "mode": "always_active",
+      "analogSignatureTags": ["INT-PT1", "INT-PT2", "INT-HeaderPT", "INT-LT"],
+      "tags": {
+        "INT-PT1": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
+        "INT-PT2": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
+        "INT-HeaderPT": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
+        "INT-LT": { "minValid": 0, "maxValid": 102 },
+        "INT-Flow-IN": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 200, "dependsOnTag": "INT-PT1", "dependsOnAlternateTag": "INT-PT2", "dependsOnMin": 1.5, "dependencyEnabled": false, "minWhenRunning": 0.01 },
+        "INT-Flow-OUT": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 200 },
+        "INT-Totalizer-IN": { "minValid": 0 },
+        "INT-Totalizer-OUT": { "minValid": 0 },
+        "INT-Pump1": { "mode": "intermittent_or_standby", "binary": true },
+        "INT-Pump2": { "mode": "intermittent_or_standby", "binary": true }
+      }
+    },
+    "wtp": {
+      "name": "WTP",
+      "mode": "always_active",
+      "analogSignatureTags": ["WTP-LT-BW", "WTP-LT-CW", "WTP-PT1", "WTP-PT2"],
+      "tags": {
+        "WTP-LT-BW": { "minValid": 0, "maxValid": 102 },
+        "WTP-LT-CW": { "minValid": 0, "maxValid": 102 },
+        "WTP-PT1": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
+        "WTP-PT2": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
+        "WTP-HeaderPT": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
+        "WTP-PLC-PT3": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
+        "WTP-Flow-OUT": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 200 },
+        "WTP-Totalizer-OUT": { "minValid": 0 },
+        "WTP-OCFM": {},
+        "WTP-TA-IN": { "minValid": 0, "maxValid": 100 },
+        "WTP-PH-IN": { "minValid": 0, "maxValid": 14 },
+        "WTP-PH": { "minValid": 0, "maxValid": 14 },
+        "WTP-CL": { "minValid": 0, "maxValid": 20 },
+        "WTP-TA": { "minValid": 0, "maxValid": 100 },
+        "WTP-TEM": { "mode": "intentionally_off", "minValid": 0, "maxValid": 60 },
+        "WTP-ROF-FB1": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 200 },
+        "WTP-LOH-FB1": { "minValid": -100, "maxValid": 100 },
+        "WTP-LOH-FB2": { "minValid": -100, "maxValid": 100 }
+      }
+    },
+    "oht1": {
+      "name": "OHT-1 (Bus Station)",
+      "mode": "always_active",
+      "analogSignatureTags": ["OHT1-PT", "OHT1-LT", "OHT1-Flow"],
+      "tags": {
+        "OHT1-PT": { "mode": "intermittent_or_standby", "minValid": -0.05 },
+        "OHT1-LT": { "minValid": 0, "maxValid": 102 },
+        "OHT1-Flow": { "mode": "intermittent_or_standby" },
+        "OHT1-Totalizer": { "minValid": 0 }
+      }
+    },
+    "oht2": {
+      "name": "OHT-2",
+      "mode": "always_active",
+      "analogSignatureTags": ["OHT2-PT", "OHT2-LT", "OHT2-Flow"],
+      "tags": {
+        "OHT2-PT": { "mode": "intermittent_or_standby", "minValid": -0.05 },
+        "OHT2-LT": { "minValid": 0, "maxValid": 102 },
+        "OHT2-Flow": { "mode": "intermittent_or_standby" },
+        "OHT2-Totalizer": { "minValid": 0 },
+        "OHT2-Totalizer2": {}
+      }
+    }
+  },
+  "instrumentDefaults": {
+    "mode": "always_active",
+    "jumpDetectionEnabled": false,
+    "maxDeltaPerMin": null,
+    "flatlineDetectionEnabled": false,
+    "flatlineMinutes": 240,
+    "mutedUntil": null
+  },
+  "commissioning": {
+    "intakePumpRunPressureBar": 1.5,
+    "notes": "Intake physical MOTOR1_ON/MOTOR2_ON take priority when present, otherwise strictly above 1.5 bar infers Run. Intake has no physical trip tag. WTP feedback is imported from wtpEquipment.ts. OHT meter display scales do not define commissioned wire limits. WTP temperature and OHT-2 totalizer 2 instrumentation limits are unverified."
+  }
+}

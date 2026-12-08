@@ -246,7 +246,7 @@ const OhtProcessSimulation: React.FC<OhtProcessSimulationProps> = ({ sensors, ta
       />
 
       <div className="w-full overflow-x-auto relative z-10 pb-8 -webkit-overflow-scrolling-touch" style={{ WebkitOverflowScrolling: 'touch' }}>
-        <svg width="100%" height="auto" viewBox={`0 0 ${svgW} ${svgH}`} style={{ minWidth: '600px', maxWidth: '100%' }} preserveAspectRatio="xMidYMid meet">
+        <svg width="100%" viewBox={`0 0 ${svgW} ${svgH}`} style={{ height: 'auto', minWidth: '600px', maxWidth: '100%' }} preserveAspectRatio="xMidYMid meet">
 
           <defs>
             <linearGradient id="tank-body" x1="0" y1="0" x2="1" y2="0">

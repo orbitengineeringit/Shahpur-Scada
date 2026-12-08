@@ -47,6 +47,7 @@ export const wtpMotorFeedback = [
 export function resolveWtpMotorFeedback(run: unknown, trip: unknown, sameSample: boolean) {
   if (run === 1) return 'Run';
   if (run === 0) return trip === 1 && sameSample ? 'Trip' : 'Off';
+  return undefined;
 }
 
 export function normalizeWtpReading(value: number, range: {

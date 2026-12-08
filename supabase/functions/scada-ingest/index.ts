@@ -1,6 +1,9 @@
 /// <reference path="./deno.d.ts" />
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, normalizeWtpReading, resolveWtpMotorFeedback, WTP_INVALID_FEEDBACK, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
+// deno-lint-ignore no-import-prefix
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, normalizeWtpReading, resolveWtpMotorFeedback, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
+import { completeAnalogEvidence } from '../_shared/scadaAlertEvidence.ts';
+// deno-lint-ignore no-import-prefix
 import mqtt from "npm:mqtt@5.10.4";
 
 const corsHeaders = {
@@ -33,11 +36,53 @@ type MqttConfig = {
 };
 type ParsedMessage = {
   topic: string;
-  payload: Record<string, string | number>;
+  payload: Record<string, unknown>;
   section: Section | "unknown";
   subsection?: string;
   timestamp: Date;
+  raw?: string;
 };
+
+type AlertReadings = Record<string, number | null>;
+
+function engineeringNumber(raw: unknown): number {
+  if (typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '')) return Number(raw);
+  return NaN;
+}
+
+// Ordinary RTUs do not use duplicate JSON members. WTP's named and anonymous
+// register banks use their existing protocol-aware decoder instead.
+function hasDuplicateMembers(raw: string): boolean {
+  const objects: Set<string>[] = [];
+  for (const match of raw.matchAll(/"(?:\\.|[^"\\])*"(\s*:)?|[{}]/g)) {
+    const [token, colon] = match;
+    if (token === '{') objects.push(new Set());
+    else if (token === '}') objects.pop();
+    else if (colon) {
+      const key = (JSON.parse(token.slice(0, -colon.length)) as string).trim().toUpperCase();
+      const current = objects.at(-1);
+      if (current?.has(key)) return true;
+      current?.add(key);
+    }
+  }
+  return false;
+}
+
+function mergePacketFields(entries: [string, unknown][]): Record<string, unknown> {
+  const fields: Record<string, unknown> = Object.create(null);
+  const conflicts = new Set<string>();
+  for (const [name, raw] of entries) {
+    const key = name.trim().toUpperCase();
+    if (!key || conflicts.has(key)) continue;
+    if (Object.hasOwn(fields, key) && !Object.is(engineeringNumber(fields[key]), engineeringNumber(raw))) {
+      delete fields[key];
+      conflicts.add(key);
+    } else {
+      fields[key] = raw;
+    }
+  }
+  return fields;
+}
 
 function sanitizeRtuValue(val: number | null | undefined, allowNegative: boolean = false): number {
   if (val === null || val === undefined) return 0.0;
@@ -194,17 +239,6 @@ function mqttKeyMatches(sensorMqttKey: string, incomingKey: string): boolean {
   return false;
 }
 
-// Section ordering for INTAKE → WTP → OHT1 → OHT2
-function getSectionSortKey(section: Section, sensorId: string): number {
-  if (section === "intake") return 0;
-  if (section === "wtp") return 1;
-  if (section === "oht") {
-    const m = sensorId.match(/OHT(\d+)/i);
-    return m ? 1 + parseInt(m[1], 10) : 99;
-  }
-  return 99;
-}
-
 function getDefaultSetpoints(sensor: Sensor): { high: number | null; low: number | null } {
   switch (sensor.instrumentType) {
     case 'pt': // Pressure: high at 80% of max, low at 10% of max
@@ -228,81 +262,52 @@ function getDefaultSetpoints(sensor: Sensor): { high: number | null; low: number
   }
 }
 
-function parsePayload(payload: string): Record<string, string | number>[] {
-  const results: Record<string, string | number>[] = [];
-  try {
-    const parsed = JSON.parse(payload);
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      // Handle equipment_data dictionary extraction
-      if ((parsed as any).equipment_data && typeof (parsed as any).equipment_data === "object" && !Array.isArray((parsed as any).equipment_data)) {
-        Object.entries((parsed as any).equipment_data).forEach(([key, val]) => {
-          const parsedVal = typeof val === "number" ? val : (isNaN(Number(val)) || val === "" || val === null ? val : Number(val));
-          results.push({ [key]: parsedVal as any });
-        });
-        if (results.length > 0) return results;
-      }
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 
-      // Handle params.r_data or direct r_data array
-      const rData = (parsed as any).params?.r_data || (parsed as any).r_data;
-      if (Array.isArray(rData)) {
-        rData.forEach((item: any) => {
-          if (item && typeof item === "object") {
-            // PLC/RTU explicitly reports sensor quality in `err`. Never turn a
-            // known bad instrument reading into live or historical data.
-            const keyName = item.name ?? item.tag ?? item.key;
-            const val = item.value ?? item.val;
-            const hasError = item.err !== undefined && String(item.err) !== '0';
-            if (keyName !== undefined && (hasError || val !== undefined)) {
-              results.push({ [String(keyName)]: hasError ? NaN : val });
-            }
-          }
-        });
-        if (results.length > 0) return results;
-      }
-
-      // Handle legacy single TAG / VALUE pair format
-      const keys = Object.keys(parsed);
-      const tagKey = keys.find(k => k.toUpperCase() === "TAG");
-      const valKey = keys.find(k => k.toUpperCase() === "VALUE");
-      if (tagKey && valKey && keys.length <= 3) {
-        results.push({ [String((parsed as any)[tagKey])]: (parsed as any)[valKey] });
-        return results;
-      }
-
-      // Handle direct key-value object map
-      Object.entries(parsed).forEach(([key, value]) => {
-        if (key === "params" || key === "r_data") return;
-        results.push({
-          [key]: typeof value === "object" && value !== null && "value" in value ? (value as any).value : value as any
-        });
-      });
-    } else if (Array.isArray(parsed)) {
-      parsed.forEach((item: any) => {
-        if (item && typeof item === "object") {
-          const keyName = item.name ?? item.tag ?? item.key;
-          const val = item.value ?? item.val;
-          const hasError = item.err !== undefined && String(item.err) !== '0';
-          if (keyName !== undefined && (hasError || val !== undefined)) {
-            results.push({ [String(keyName)]: hasError ? NaN : val });
-          } else {
-            results.push(item);
-          }
-        } else {
-          results.push(item);
-        }
-      });
+function registerEntries(items: unknown[], allowFlatObjects: boolean): Record<string, unknown>[] {
+  return items.flatMap(item => {
+    if (!isObject(item)) return [];
+    const tag = item.name ?? item.tag ?? item.key;
+    if (typeof tag !== 'string' || !tag.trim()) {
+      return allowFlatObjects && tag === undefined ? [item] : [];
     }
+    if (item.err !== undefined && String(item.err) !== '0') return [{ [tag]: NaN }];
+    if (Object.hasOwn(item, 'value')) return [{ [tag]: item.value }];
+    if (Object.hasOwn(item, 'val')) return [{ [tag]: item.val }];
+    return [];
+  });
+}
+
+function parsePayload(payload: string): Record<string, unknown>[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
   } catch {
-    const matches = payload.match(/\{[^}]+\}/g);
-    matches?.forEach(match => {
-      try {
-        results.push(JSON.parse(match));
-      } catch {
-        /* ignore */
-      }
-    });
+    return [];
   }
-  return results;
+  if (hasDuplicateMembers(payload)) return [];
+  if (Array.isArray(parsed)) return registerEntries(parsed, true);
+  if (!isObject(parsed)) return [];
+  if (isObject(parsed.equipment_data)) return [parsed.equipment_data];
+
+  const rData = (isObject(parsed.params) ? parsed.params.r_data : undefined) ?? parsed.r_data;
+  if (Array.isArray(rData)) return registerEntries(rData, false);
+
+  const keys = Object.keys(parsed);
+  const tagKey = keys.find(k => k.toUpperCase() === 'TAG');
+  const valKey = keys.find(k => k.toUpperCase() === 'VALUE');
+  if (tagKey && valKey && keys.length <= 3) {
+    const tag = parsed[tagKey];
+    return typeof tag === 'string' && tag.trim() ? [{ [tag]: parsed[valKey] }] : [];
+  }
+  return Object.entries(parsed).flatMap(([key, value]) => {
+    if (key === 'params' || key === 'r_data' || !key.trim()) return [];
+    if (!isObject(value)) return [{ [key]: value }];
+    if (value.err !== undefined && String(value.err) !== '0') return [{ [key]: NaN }];
+    return Object.hasOwn(value, 'value') ? [{ [key]: value.value }] : [];
+  });
 }
 
 function topicSetup(cfg: MqttConfig | null) {
@@ -378,13 +383,18 @@ async function collectSnapshot(
 
     client.on("connect", () => {
       console.log(`Connected to MQTT broker at ${brokerUrl}, subscribing to: ${topics.join(", ")}`);
-      client.subscribe(topics, { qos: 0 }, (err: Error | null) => { if (err) finish(err); });
-      if (onConnected) writes = writes.then(onConnected).catch(err => { writeError = err; });
+      client.subscribe(topics, { qos: 0 }, (err, grants) => {
+        if (err) return finish(err);
+        if (!grants?.some(grant => grant.qos < 128)) return finish(new Error('MQTT subscriptions rejected'));
+        if (!settled && onConnected) writes = writes.then(onConnected).catch(err => { writeError = err; });
+      });
     });
-    client.on("message", (topic: string, payload: Buffer, packet: { retain?: boolean }) => {
+    client.on("message", (topic, payload, packet) => {
       // Retained packets have no trustworthy acquisition timestamp in these RTUs.
       if (settled || packet.retain) return;
-      const deviceIsOht2 = /"id"\s*:\s*"00601924123100045318"/.test(payload.toString());
+      const timestamp = new Date();
+      const raw = payload.toString();
+      const deviceIsOht2 = /"id"\s*:\s*"00601924123100045318"/.test(raw);
       let mapped: Pick<ParsedMessage, 'section' | 'subsection'> | undefined = deviceIsOht2 ? {section: "oht" as const, subsection: "OHT-2"} : topicToSection.get(topic);
       if (!mapped || mapped.section === "unknown") {
         const lowerTopic = topic.toLowerCase();
@@ -396,25 +406,23 @@ async function collectSnapshot(
           const sub = lowerTopic.includes("02") || lowerTopic.includes("oht2") || lowerTopic.includes("oht-2") ? "OHT-2" : "OHT-1";
           mapped = { section: "oht", subsection: sub };
         } else {
-          const payloadStr = payload.toString();
-          if (payloadStr.includes("ROF_FB1") || payloadStr.includes("LOH_FB1") || payloadStr.includes("CWT") || payloadStr.includes("BACKWASH_TANK")) {
+          if (raw.includes("ROF_FB1") || raw.includes("LOH_FB1") || raw.includes("CWT") || raw.includes("BACKWASH_TANK")) {
             mapped = { section: "wtp" };
-          } else if (payloadStr.includes("PUMP1_PT1_ACT") || payloadStr.includes("COMMON_HEADER_PT_ACT") || payloadStr.includes("RLT_ACT") || payloadStr.includes("INTAKEPT")) {
+          } else if (raw.includes("PUMP1_PT1_ACT") || raw.includes("COMMON_HEADER_PT_ACT") || raw.includes("RLT_ACT") || raw.includes("INTAKEPT")) {
             mapped = { section: "intake" };
-          } else if (payloadStr.includes("OHT_PT_1") || payloadStr.includes("OHT_LT") || payloadStr.includes("OHT1_PT_ACT") || payloadStr.includes("OHT1_LT_ACT") || payloadStr.includes("OHT_TOTALIZER") || payloadStr.includes("02500225110500007512")) {
+          } else if (raw.includes("OHT_PT_1") || raw.includes("OHT_LT") || raw.includes("OHT1_PT_ACT") || raw.includes("OHT1_LT_ACT") || raw.includes("OHT_TOTALIZER") || raw.includes("02500225110500007512")) {
             mapped = { section: "oht", subsection: "OHT-1" };
           } else {
             mapped = { section: "unknown" as const };
           }
         }
       }
-      const raw = payload.toString();
       const parts = () => parsePayload(raw).flatMap(part => Object.entries(part));
       const combined = mapped.section === 'wtp'
         ? decodeWtpEquipment(raw) ?? normalizeWtpFields(parts())
-        : Object.fromEntries(parts());
+        : mergePacketFields(parts());
       if (Object.keys(combined).length > 0) {
-        const message = { topic, payload: combined, timestamp: new Date(), ...mapped };
+        const message = { topic, payload: combined, timestamp, raw, ...mapped };
         messages.push(message);
         if (onMessage) writes = writes.then(() => onMessage(message)).catch(err => { writeError = err; });
       }
@@ -427,7 +435,7 @@ async function collectSnapshot(
   });
 }
 
-function mapReadings(msg: ParsedMessage) {
+function mapReadings(msg: ParsedMessage, alertReadings?: AlertReadings) {
   if (msg.section === 'unknown') return [];
   const sensors = SENSORS.filter(s => s.section === msg.section && (msg.section !== 'oht' || !s.subsection || s.subsection === msg.subsection) && s.mqttKey);
   const rows = new Map<string, {tag_id: string; section: Section; value: number | null; quality: string; received_at: string; mqtt_topic: string}>();
@@ -441,22 +449,18 @@ function mapReadings(msg: ParsedMessage) {
     const p = msg.payload;
 
     const findVal = (...keys: string[]): number | undefined => {
-      let hasFault = false;
-      for (const k of keys) {
-        const match = Object.hasOwn(p, k) ? k : Object.keys(p).find(pk => pk.toUpperCase() === k.toUpperCase());
-        const raw = match === undefined ? undefined : p[match];
-        if (raw === undefined || raw === '' || raw === null) continue;
-        if (Number.isNaN(raw)) hasFault = true;
-        const value = Number(raw);
-        if (Number.isFinite(value)) return value;
-      }
-      return hasFault ? NaN : undefined;
+      const names = new Set(keys.map(key => key.toUpperCase()));
+      const values = Object.entries(p).filter(([key]) => names.has(key.toUpperCase())).map(([, raw]) => engineeringNumber(raw));
+      if (values.some(value => !Object.is(value, values[0]))) return undefined;
+      return values[0];
     };
     const storeTotalizer = (tagId: string, high?: number, low?: number) => {
-      const fault = Number.isNaN(high) || Number.isNaN(low);
-      const value = high === undefined || low === undefined || fault ? null
-        : sanitizeRtuValue(((65535 * high) + low) / 100);
-      if (value === null && !fault) return;
+      const faultWord = (high !== undefined && !Number.isFinite(high)) || (low !== undefined && !Number.isFinite(low));
+      if (!faultWord && (high === undefined || low === undefined)) return;
+      const engineering = ((65535 * (high ?? NaN)) + (low ?? NaN)) / 100;
+      const fault = !Number.isFinite(engineering);
+      const value = fault ? null : sanitizeRtuValue(engineering);
+      if (alertReadings) alertReadings[tagId] = fault ? null : engineering;
       rows.set(tagId, {
         tag_id: tagId, section: 'intake', value, quality: fault ? 'fault' : 'good',
         received_at: msg.timestamp.toISOString(), mqtt_topic: msg.topic,
@@ -474,6 +478,8 @@ function mapReadings(msg: ParsedMessage) {
     storeTotalizer('INT-Totalizer-OUT', outH, outL);
   }
 
+  const bySensor = new Map<Sensor, number>();
+  const conflicts = new Set<Sensor>();
   for (const [key, raw] of Object.entries(msg.payload)) {
     // Skip raw 16-bit totalizer words so they do not overwrite the combined 32-bit totalizers
     const upperKey = key.toUpperCase();
@@ -488,38 +494,93 @@ function mapReadings(msg: ParsedMessage) {
       continue;
     }
     const sensor = sensors.find(s => mqttKeyMatches(s.mqttKey, key));
-    if (!sensor) continue;
-    if (Number.isNaN(raw) || (msg.section === 'wtp' && raw === WTP_INVALID_FEEDBACK)) {
+    if (!sensor || conflicts.has(sensor)) continue;
+    const value = engineeringNumber(raw);
+    if (bySensor.has(sensor) && !Object.is(bySensor.get(sensor), value)) {
+      bySensor.delete(sensor);
+      conflicts.add(sensor);
+    } else {
+      bySensor.set(sensor, value);
+    }
+  }
+
+  for (const [sensor, value] of bySensor) {
+    if (rows.has(sensor.id)) continue;
+    if (alertReadings) alertReadings[sensor.id] = Number.isFinite(value) ? value : null;
+    if (!Number.isFinite(value)) {
       rows.set(sensor.id, {tag_id:sensor.id, section:sensor.section, value:null, quality:'fault',
         received_at:msg.timestamp.toISOString(), mqtt_topic:msg.topic});
       continue;
     }
-    const value = raw === '' || raw === null || typeof raw === 'boolean' ? NaN : Number(raw);
     // equipment_data values are already in their instrument engineering units.
     // LOH_FB1/LOH_FB2 are percentages, so preserve the PLC value as published.
     if (sensor.subsection === 'OHT-2') {
       // The signed meter's display scale is not a PLC validation limit.
-      const valid = Number.isFinite(value);
-      rows.set(sensor.id, {tag_id:sensor.id, section:sensor.section, value:valid ? value : null,
-        quality:valid ? 'good' : 'fault', received_at:msg.timestamp.toISOString(), mqtt_topic:msg.topic});
+      rows.set(sensor.id, {tag_id:sensor.id, section:sensor.section, value,
+        quality:'good', received_at:msg.timestamp.toISOString(), mqtt_topic:msg.topic});
       continue;
     }
     const normalized = normalizeSensorValue(sensor, value);
     rows.set(sensor.id, {tag_id:sensor.id, section:sensor.section, value:normalized,
       quality:'good', received_at:msg.timestamp.toISOString(), mqtt_topic:msg.topic});
     const pump = PT_TO_PUMP[sensor.id];
-    if (pump && !rows.has(pump)) {
-      const directKey = SENSORS.find(s => s.id === pump)?.mqttKey;
-      const hasDirectTag = directKey && (msg.payload[directKey] !== undefined || (MQTT_KEY_ALIASES[directKey] && MQTT_KEY_ALIASES[directKey].some(a => msg.payload[a] !== undefined)));
-      if (!hasDirectTag) rows.set(pump, {tag_id:pump,section:sensor.section,value:normalized > 1.5 ? 1 : 0,
-      quality:'good',received_at:msg.timestamp.toISOString(),mqtt_topic:msg.topic});
+    if (pump) {
+      const direct = sensors.find(s => s.id === pump);
+      if (direct && !bySensor.has(direct) && !conflicts.has(direct)) {
+        rows.set(pump, {tag_id:pump,section:sensor.section,value:normalized > 1.5 ? 1 : 0,
+          quality:'good',received_at:msg.timestamp.toISOString(),mqtt_topic:msg.topic});
+      }
     }
   }
   return [...rows.values()];
 }
 
-async function runCollector(supabase: ReturnType<typeof createClient>, cfg: MqttConfig | null, runId: string) {
+async function packetHash(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function recordAlertEvidence(supabase: SupabaseClient, runId: string, message: ParsedMessage, readings: AlertReadings) {
+  const station = message.section === 'oht' ? message.subsection?.replace('-', '').toLowerCase() : message.section;
+  if (!station || station === 'unknown' || message.raw === undefined || !Object.keys(readings).length) return;
+  const { allZero, signatureInput } = completeAnalogEvidence(station, readings, message.timestamp.getTime());
+  const [packetKey, fingerprint] = await Promise.all([
+    packetHash(`${message.topic}\n${message.raw}`),
+    signatureInput === null ? null : packetHash(signatureInput),
+  ]);
+  const {error} = await supabase.rpc('scada_alert_record_packet', {
+    p_station: station,
+    p_received_at: message.timestamp.toISOString(),
+    p_readings: readings,
+    p_fingerprint: fingerprint,
+    p_all_zero: allZero,
+    p_run_id: runId,
+    p_packet_key: packetKey,
+  }).abortSignal(AbortSignal.timeout(1500));
+  if (error) throw error;
+}
+
+async function runCollector(supabase: SupabaseClient, cfg: MqttConfig | null, runId: string) {
   let messages = 0, saved = 0;
+  const pendingAlerts: {message: ParsedMessage; readings: AlertReadings}[] = [];
+  let alertWorker: Promise<void> | undefined;
+  let alertWriteWarned = false;
+  function queueAlertEvidence(message: ParsedMessage, readings: AlertReadings) {
+    // The queue is independent of telemetry persistence and bounded during a DB outage.
+    if (pendingAlerts.length >= 32) pendingAlerts.shift();
+    pendingAlerts.push({message, readings});
+    alertWorker ??= (async () => {
+      for (let next = pendingAlerts.shift(); next; next = pendingAlerts.shift()) {
+        try {
+          await recordAlertEvidence(supabase, runId, next.message, next.readings);
+        } catch {
+          if (!alertWriteWarned) console.warn('SCADA alert evidence unavailable for this collector run');
+          alertWriteWarned = true;
+        }
+      }
+      alertWorker = undefined;
+    })();
+  }
   try {
     // Only insert missing definitions; preserve operator alarm configuration.
     const { error: configError } = await supabase.from('tag_config').upsert(SENSORS.map(s => ({
@@ -527,7 +588,8 @@ async function runCollector(supabase: ReturnType<typeof createClient>, cfg: Mqtt
     })), {onConflict:'section,tag_id',ignoreDuplicates:true});
     if (configError) throw configError;
     await collectSnapshot(cfg, 75000, async message => {
-      const readings = mapReadings(message);
+      const alertReadings: AlertReadings = {};
+      const readings = mapReadings(message, alertReadings);
       if (!readings.length) return;
       let lastError;
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -537,6 +599,7 @@ async function runCollector(supabase: ReturnType<typeof createClient>, cfg: Mqtt
         await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
       }
       if (lastError) throw lastError;
+      queueAlertEvidence(message, alertReadings);
       messages++;
       const {error} = await supabase.from('telemetry_ingest_runs').update({
         status:'receiving',last_message_at:message.timestamp.toISOString(),message_count:messages,saved_count:saved,
@@ -554,6 +617,9 @@ async function runCollector(supabase: ReturnType<typeof createClient>, cfg: Mqtt
     const message = err instanceof Error ? err.message : JSON.stringify(err);
     console.error('Collector failed:', message);
     await supabase.from('telemetry_ingest_runs').update({status:'failed',finished_at:new Date().toISOString(),error_message:message}).eq('id',runId);
+  } finally {
+    // The collector is already owned by waitUntil; finish queued evidence before it exits.
+    await alertWorker;
   }
 }
 
@@ -563,7 +629,6 @@ Deno.serve(async (req: Request) => {
   const started = Date.now();
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const supabase = createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
 
   try {
     let mode: "snapshot" | "live" | "collect" = "snapshot";
@@ -578,7 +643,6 @@ Deno.serve(async (req: Request) => {
     }
 
     const { data: cfgRow } = await supabase.from("gis_config").select("cron_secret").order("created_at", { ascending: false }).limit(1).maybeSingle();
-    const apiKey = req.headers.get("apikey");
     const authHeader = req.headers.get("Authorization");
     const cronKey = req.headers.get("x-cron-key");
     const isCron = !!cronKey && cronKey === cfgRow?.cron_secret;
@@ -649,7 +713,7 @@ Deno.serve(async (req: Request) => {
       .in("tag_id", uniqueTagRows.map(r => r.tag_id));
     if (cfgErr) throw new Error(`tag_config lookup failed: ${cfgErr.message}`);
     // Backend Alarm Detection & Debounce (bulk query)
-    const alarmsToInsert: any[] = [];
+    const alarmsToInsert: Record<string, string | number | boolean | null>[] = [];
     const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
 
     // Single bulk query: fetch all recent alarms to deduplicate in-memory
@@ -658,11 +722,11 @@ Deno.serve(async (req: Request) => {
       .select("tag_id, alarm_type")
       .gte("created_at", tenMinutesAgo);
     const recentAlarmSet = new Set(
-      (recentAlarms || []).map((a: any) => `${a.tag_id}-${a.alarm_type}`)
+      (recentAlarms || []).map(a => `${a.tag_id}-${a.alarm_type}`)
     );
 
     for (const entry of Array.from(byTag.values())) {
-      const { sensor, value, topic, at } = entry;
+      const { sensor, value, topic } = entry;
 
       // A motor trip requires the stopped feedback from the same observation.
       const isTripSensor = sensor.section === 'wtp' && (sensor.id === 'WTP-Trip1' || sensor.id === 'WTP-Trip2' || sensor.mqttKey.endsWith('TRIP_FB'));
@@ -673,7 +737,7 @@ Deno.serve(async (req: Request) => {
           ? resolveWtpMotorFeedback(run?.value, value, run?.receivedAt === entry.receivedAt && run.topic === topic) === 'Trip'
           : value === 1;
         if (confirmed && !recentAlarmSet.has(`${sensor.id}-High`)) {
-          const cfg = configs?.find((c: any) => c.tag_id === sensor.id && c.section === sensor.section);
+          const cfg = configs?.find(c => c.tag_id === sensor.id && c.section === sensor.section);
           alarmsToInsert.push({
             tag_id: sensor.id,
             tag_config_id: cfg?.id || null,
@@ -694,7 +758,7 @@ Deno.serve(async (req: Request) => {
       // Skip all other pump/totalizer sensors for standard alarm evaluation
       if (sensor.instrumentType === "pump" || sensor.instrumentType === "valve" || sensor.instrumentType === "totalizer") continue;
 
-      const cfg = configs?.find((c: any) => c.tag_id === sensor.id && c.section === sensor.section);
+      const cfg = configs?.find(c => c.tag_id === sensor.id && c.section === sensor.section);
       const dbId = cfg?.id;
       const alarmEnabled = cfg ? cfg.alarm_enabled !== false : true;
 
