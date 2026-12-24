@@ -209,9 +209,9 @@ export default memo(function WtpPlantDrawing(props: PlantProps) {
       <PressureGauge x={1236} caption="Pump 1" value={props.pressure1}/>
       {props.headerPressure !== null && <PressureGauge x={1368} caption="Header" value={props.headerPressure}/>}
       <PressureGauge x={1522} caption="Pump 2" value={props.pressure2}/>
-      {[160,240].map(x=><g key={x} transform={`translate(${x} 438)`}>
+      {[253,333].map(x=><g key={x} transform={`translate(${x} 438)`}>
         <path d="M0 11V71" stroke="#405963" strokeWidth="4"/><circle r="12" fill="var(--wtp-dial)" stroke="#376181" strokeWidth="4"/>
-        {x===240 && inletTurbidity!==null && <path d="M0 2V-8" stroke="var(--wtp-needle)" strokeWidth="2.5" transform={`rotate(${-105+210*Math.max(0,Math.min(100,inletTurbidity))/100})`}/>}
+        {x===333 && inletTurbidity!==null && <path d="M0 2V-8" stroke="var(--wtp-needle)" strokeWidth="2.5" transform={`rotate(${-105+210*Math.max(0,Math.min(100,inletTurbidity))/100})`}/>}
       </g>)}
     </svg>
   );
