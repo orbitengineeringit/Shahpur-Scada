@@ -1,14 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import WtpPlantDrawing from './WtpPlantDrawing';
-import { wtpProcessReadouts, type WtpProcessActivity, type WtpReading, type WtpPumpState, type WtpValveFeedback } from '@/lib/wtpProcessActivity';
+import { chlorineStations, recycleStations, wtpProcessReadouts, type WtpProcessActivity, type WtpReading, type WtpPumpState, type WtpValveFeedback } from '@/lib/wtpProcessActivity';
 import './WtpProcessSimulation.css';
 
 const WIDTH = 1672;
 const HEIGHT = 941;
 const processViews = [
-  { id: 'overview', label: 'Full plant', x: 0, y: 0 }, { id: 'dosing', label: 'Dosing', x: 480, y: 175 },
+  { id: 'overview', label: 'Full plant', x: 0, y: 0 }, { id: 'dosing', label: 'Dosing', x: 265, y: 235 },
   { id: 'mixing', label: 'Mixing', x: 670, y: 480 }, { id: 'filters', label: 'Filters', x: 1410, y: 430 },
   { id: 'clear-water', label: 'Clear water', x: 1230, y: 820 },
+  { id: 'chlorine', label: 'Chlorine', x: 164, y: 815 }, { id: 'sludge', label: 'Recycle', x: 535, y: 718 },
+  { id: 'valves', label: 'Valves', x: 1420, y: 225 },
 ];
 
 type Reading = WtpReading;
@@ -117,16 +119,20 @@ export function WtpValveStatus({ valve }: { valve: WtpValveFeedback }) {
   </>;
 }
 
-function DriveRotor() {
-  return <svg className="wtp-drive-icon" viewBox="0 0 28 24" aria-hidden="true">
-    <rect x="1" y="4" width="23" height="16" rx="5" fill="#23506c" stroke="#7294a9" />
-    <path d="M5 8v8m3-8v8m3-8v8" stroke="#9cbac9" strokeWidth="1.2" />
-    <circle cx="20" cy="12" r="7" fill="#123347" stroke="#82a5b8" />
-    <g className="wtp-drive-rotor" fill="currentColor">
-      <path d="M20 11c-4-1-4-5-1-4l2 4c4-1 6 2 3 3l-4-1c-1 4-5 4-5 1l4-2z" />
-      <circle cx="20" cy="12" r="1.6" />
-    </g>
-  </svg>;
+// Schematic positions only. They never select a valve for the flow or alarm logic.
+const valveLocations = [
+  [1315, 825, 'left'], [1451, 825, 'right'],
+  [1197, 390, 'above'], [1197, 558, 'above'],
+  [1305, 102, 'left'], [1454, 102, 'left'], [1560, 306, 'above'],
+] as const;
+
+function LocalValve({ valve, index }: { valve: WtpValveFeedback; index: number }) {
+  const [x,y,side] = valveLocations[index];
+  return <div className="wtp-local-valve" data-side={side}
+    title={valve.name + ' · PLC feedback, schematic location'}
+    style={{left: `${x/WIDTH*100}%`,top: `${y/HEIGHT*100}%`}}>
+    <ValveIndicator valve={valve}/>
+  </div>;
 }
 
 export default function WtpProcessSimulation({ paused, controls, activity, readings }: {
@@ -197,18 +203,21 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
             <MapReading label="Level" reading={backwashLevel} />
             {backwashLevel.value !== null && <LevelTrack value={backwashLevel.value} />}
           </MapLabel>
-          <div className="wtp-valve-bank wtp-general-valves" role="group" aria-label="Valves 3 to 7, branch assignment unverified">
-            <span className="wtp-valve-caption">PLC valves · branch locations unverified</span>
-            {activity.fieldValves.slice(2).map(valve => <ValveIndicator key={valve.name} valve={valve} />)}
-          </div>
+          <MapLabel x={1410} y={20} kind="tank">* Valve locations schematic · PLC feedback</MapLabel>
+          {activity.fieldValves.map((valve,index) => <LocalValve key={valve.name} valve={valve} index={index}/>)}
+          {chlorineStations.map(({name,x,y},i) => <DeviceLabel key={name}
+            name={name} x={i<2 ? x : 210} y={i<2 ? y+46 : y+2}
+            state={activity.fieldDrives.find(d => d.name === name)!.state}/>)}
+          {recycleStations.map(({name,x,y}) => <DeviceLabel key={name} name={name}
+            x={x} y={y+49} state={activity.fieldDrives.find(d => d.name === name)!.state}/>)}
           {activity.driveStates.backwashPumps.map((state, index) =>
             <DeviceLabel key={index} x={index === 0 ? 1275 : 1424} y={266} name={`Backwash pump ${index + 1}`} state={state} />)}
 
-          {(inletPh.value !== null || inletTurbidity.value !== null) && <MapLabel x={237} y={402} kind="readout">
+          {(inletPh.value !== null || inletTurbidity.value !== null) && <MapLabel x={312} y={393} kind="readout">
             <MapReading label="Inlet pH" reading={inletPh} decimals={2} />
             <MapReading label="Inlet turbidity" reading={inletTurbidity} />
           </MapLabel>}
-          <MapLabel x={90} y={468}>1 · Raw Water Inlet</MapLabel>
+          <MapLabel x={89} y={467}>1 · Raw Water Inlet</MapLabel>
           <MapLabel x={241} y={578}>Raw Water Channel</MapLabel>
           <DeviceLabel x={528} y={615} name="2 · Flash Mixer" state={activity.driveStates.mixer} />
           <DeviceLabel x={854} y={650} name="3 · Clariflocculator" state={activity.driveStates.clarifier} />
@@ -225,12 +234,13 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
           {filterHead2.value !== null && <MapLabel x={1405} y={649} kind="readout">
             <MapReading label="Loss of head" reading={filterHead2} />
           </MapLabel>}
-          <MapLabel x={1106} y={705}>Filter Bypass</MapLabel>
+          <MapLabel x={1090} y={692}>Filter Bypass</MapLabel>
 
           <DeviceLabel x={200} y={753} name={blower.name} state={blower.state} />
           <MapLabel x={720} y={772}>Sludge Recirculation Sump</MapLabel>
+          <MapLabel x={1078} y={754}>Drying bed</MapLabel>
           <DeviceLabel x={897} y={767} name={sludge.name} state={sludge.state} />
-          <MapLabel x={148} y={839}>Chlorine Feed</MapLabel>
+          <MapLabel x={61} y={859}>Chlorine Feed</MapLabel>
           <MapLabel x={474} y={822} kind="readout">Filtered water</MapLabel>
           <MapLabel x={425} y={918}>5 · Chlorine Contact Chamber</MapLabel>
           <MapLabel x={910} y={917}>6 · Clear Water Storage Tank</MapLabel>
@@ -243,8 +253,8 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
               style={{ transform: `scaleY(${levelFraction(clearWaterLevel.value)})` }} />}
           </MapLabel>
 
-          <MapLabel x={1368} y={780} kind="readout">
-            <span className="wtp-readout-title">7 · Clear Water Transfer Pumps</span>
+          <MapLabel x={1375} y={765} kind="readout">
+            <span className="wtp-readout-title">7 · Transfer Pumps</span>
             <MapReading label="Header pressure" reading={headerPressure} decimals={2} />
           </MapLabel>
           <DeviceLabel x={1294} y={907} name="CWR Pump 01" state={pump1} pressure={pressure1} />
@@ -264,23 +274,21 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
             </div>;
           })}
         </dl>
-        <div className="wtp-valve-bank wtp-cwr-valves" role="group" aria-label="Clear water reservoir valve feedback">
+        <div className="wtp-valve-bank wtp-cwr-valves wtp-mobile-valves" role="group" aria-label="Clear water reservoir valve feedback">
           <span className="wtp-valve-caption">Clear water valves</span>
           {activity.fieldValves.slice(0, 2).map(valve => <ValveIndicator key={valve.name} valve={valve} />)}
         </div>
         <div className="wtp-valve-bank wtp-mobile-valves" role="group" aria-label="Valves 3 to 7, branch assignment unverified">
-          <span className="wtp-valve-caption">PLC valves · branch locations unverified</span>
+          <span className="wtp-valve-caption">Valve positions · schematic locations</span>
           {activity.fieldValves.slice(2).map(valve => <ValveIndicator key={valve.name} valve={valve} />)}
         </div>
-      </aside>
-      <div className="wtp-field-feedback" aria-label="PLC equipment and valve feedback">
-        <div className="wtp-field-row wtp-field-drives" aria-label="Drive feedback">
-          {activity.fieldDrives.filter(d => d !== blower && d !== sludge).map(({name, state}) => <div key={name} data-drive={state}>
-            <DriveRotor /><span>{name}</span><WtpDriveStatus state={state} />
-          </div>)}
+        <div className="wtp-route-key">
+          <strong>Treatment path</strong>
+          <span>Raw water → Mixing</span><span>Clarification → Filters</span>
+          <span>Filtered water → Chlorination</span><span>Clear water → ESR</span>
+          <small>Pipe motion follows filter and outlet flow. Colours indicate stages.</small>
         </div>
-
-      </div>
+      </aside>
     </section>
   );
 }
