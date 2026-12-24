@@ -16,7 +16,7 @@ const processViews = [
 type Reading = WtpReading;
 
 const format = (value: number, decimals: number) => value.toLocaleString('en-IN', {
-  maximumFractionDigits: decimals,
+  maximumFractionDigits: value !== 0 && Math.abs(value) < 10 ** -decimals ? 6 : decimals,
   minimumFractionDigits: decimals,
 });
 

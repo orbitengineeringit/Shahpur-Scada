@@ -27,8 +27,8 @@
         "INT-PT2": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
         "INT-HeaderPT": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
         "INT-LT": { "minValid": 0, "maxValid": 102 },
-        "INT-Flow-IN": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 200, "dependsOnTag": "INT-PT1", "dependsOnAlternateTag": "INT-PT2", "dependsOnMin": 1.5, "dependencyEnabled": false, "minWhenRunning": 0.01 },
-        "INT-Flow-OUT": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 200 },
+        "INT-Flow-IN": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 3000, "dependsOnTag": "INT-PT1", "dependsOnAlternateTag": "INT-PT2", "dependsOnMin": 1.5, "dependencyEnabled": false, "minWhenRunning": 0.01 },
+        "INT-Flow-OUT": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 3000 },
         "INT-Totalizer-IN": { "minValid": 0 },
         "INT-Totalizer-OUT": { "minValid": 0 },
         "INT-Pump1": { "mode": "intermittent_or_standby", "binary": true },
@@ -46,7 +46,7 @@
         "WTP-PT2": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
         "WTP-HeaderPT": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
         "WTP-PLC-PT3": { "mode": "intermittent_or_standby", "minValid": -0.05, "maxValid": 10 },
-        "WTP-Flow-OUT": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 200 },
+        "WTP-Flow-OUT": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 3000 },
         "WTP-Totalizer-OUT": { "minValid": 0 },
         "WTP-OCFM": {},
         "WTP-TA-IN": { "minValid": 0, "maxValid": 100 },
@@ -55,7 +55,7 @@
         "WTP-CL": { "minValid": 0, "maxValid": 20 },
         "WTP-TA": { "minValid": 0, "maxValid": 100 },
         "WTP-TEM": { "mode": "intentionally_off", "minValid": 0, "maxValid": 60 },
-        "WTP-ROF-FB1": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 200 },
+        "WTP-ROF-FB1": { "mode": "intermittent_or_standby", "minValid": 0, "maxValid": 3000 },
         "WTP-LOH-FB1": { "minValid": -100, "maxValid": 100 },
         "WTP-LOH-FB2": { "minValid": -100, "maxValid": 100 }
       }

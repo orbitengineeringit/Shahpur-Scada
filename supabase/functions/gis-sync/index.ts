@@ -2,6 +2,8 @@
 // Publish fresh measurements for the commissioned Shahpur stations.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 
+import { validateMeasurement } from '../_shared/measurement.ts';
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, cache-control, pragma, x-cron-key",
@@ -26,37 +28,27 @@ const TAG = {
   }),
 };
 
-const VALID_RANGE: Record<string, { min: number; max: number }> = {
-  "INT-PT1": { min: 0, max: 10 }, "INT-PT2": { min: 0, max: 10 },
-  "INT-HeaderPT": { min: 0, max: 10 }, "INT-LT": { min: 0, max: 100 },
-  "INT-Flow-IN": { min: 0, max: 200 }, "INT-Flow-OUT": { min: 0, max: 200 },
-  "WTP-PH-IN": { min: 0, max: 14 }, "WTP-Flow-OUT": { min: 0, max: 200 },
-  "WTP-PH": { min: 0, max: 14 },
-  "WTP-TA-IN": { min: 0, max: 100 }, "WTP-TA": { min: 0, max: 100 },
-  "WTP-CL": { min: 0, max: 20 }, "WTP-LT-CW": { min: 0, max: 100 },
-  "WTP-LT-BW": { min: 0, max: 100 }, "WTP-HeaderPT": { min: 0, max: 10 },
-  "WTP-PT1": { min: 0, max: 10 }, "WTP-PT2": { min: 0, max: 10 },
-  ...Object.fromEntries([1, 2].flatMap((n) => [
-    [`OHT${n}-PT`, { min: 0, max: 10 }],
-    [`OHT${n}-PT1`, { min: 0, max: 10 }],
-    [`OHT${n}-PT2`, { min: 0, max: 10 }],
-    [`OHT${n}-LT`, { min: 0, max: 100 }],
-    [`OHT${n}-Flow`, { min: 0, max: 50 }],
+// Garud has non-negative flow fields. Signed OHT values stay in the historian.
+const garudTypes: Record<string, string> = {
+  'INT-PT1': 'pt', 'INT-PT2': 'pt', 'INT-HeaderPT': 'pt', 'INT-LT': 'lt',
+  'INT-Flow-IN': 'flow', 'INT-Flow-OUT': 'flow', 'WTP-Flow-OUT': 'flow',
+  'WTP-PH-IN': 'ph', 'WTP-PH': 'ph', 'WTP-CL': 'chlorine',
+  'WTP-TA-IN': 'turbidity', 'WTP-TA': 'turbidity',
+  'WTP-LT-CW': 'lt', 'WTP-LT-BW': 'lt', 'WTP-HeaderPT': 'pt',
+  'WTP-PT1': 'pt', 'WTP-PT2': 'pt',
+  ...Object.fromEntries([1, 2].flatMap(n => [
+    [`OHT${n}-PT`, 'pt'], [`OHT${n}-PT1`, 'pt'], [`OHT${n}-PT2`, 'pt'],
+    [`OHT${n}-LT`, 'lt'], [`OHT${n}-Flow`, 'flow'],
   ])),
 };
 
-const isPercentageLevel = (id: string): boolean =>
-  id === "INT-LT" || id === "WTP-LT-CW" || id === "WTP-LT-BW" || /^OHT\d+-LT$/.test(id);
-
 function normalizeReading(id: string, value: number): number | undefined {
-  if (!Number.isFinite(value)) return undefined;
-  const range = VALID_RANGE[id];
-  if (!range) return undefined;
-  if (value >= range.min && value <= range.max) return Number(value.toFixed(4));
-  if (isPercentageLevel(id) && value >= range.min - 2 && value <= range.max + 2) {
-    return Math.min(range.max, Math.max(range.min, value));
-  }
-  return undefined;
+  if (!Object.hasOwn(garudTypes, id)) return undefined;
+  const instrumentType = garudTypes[id];
+  const valid = validateMeasurement(value, {
+    id, instrumentType, unit: instrumentType === 'lt' ? '%' : '', min: 0, max: 100,
+  });
+  return valid === null ? undefined : portalPrecision(valid);
 }
 
 function toIstString(d: Date | string | number): string {
@@ -68,8 +60,14 @@ function toIstString(d: Date | string | number): string {
     `${pad(ist.getUTCMilliseconds(), 3)}`;
 }
 
+// Avoid reporting an actual trickle as zero during conversion to MLD.
+function portalPrecision(value: number) {
+  const rounded = Number(value.toFixed(4));
+  return rounded === 0 && value !== 0 ? value : rounded;
+}
+
 const mld = (m3hr: number | null | undefined): number | undefined =>
-  m3hr == null || isNaN(Number(m3hr)) ? undefined : Number((Number(m3hr) * 0.024).toFixed(4));
+  m3hr == null || !Number.isFinite(m3hr) ? undefined : portalPrecision(m3hr * 0.024);
 
 const num = (v: number | null | undefined): number | undefined =>
   v == null || isNaN(Number(v)) ? undefined : Number(v);

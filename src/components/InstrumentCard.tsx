@@ -60,7 +60,7 @@ const InstrumentCard: React.FC<InstrumentCardProps> = memo(({ tag, sensor, secti
     ? readWtpTelemetry(tag).value !== null
     : tag.source !== 'simulated' && (connection === 'connected' || connection === 'inactive');
   const shownValue = hasLiveValue ? tag.value : 0;
-  const instrumentValue = section === 'wtp' && !hasLiveValue ? null : shownValue;
+  const instrumentValue = hasLiveValue ? shownValue : null;
 
   const renderInstrument = () => {
     const showNotInstalled = sensor.notInstalled || tag.notInstalled;
@@ -219,7 +219,10 @@ const InstrumentCard: React.FC<InstrumentCardProps> = memo(({ tag, sensor, secti
           <div className="flex items-center justify-between mb-1.5 sm:mb-2 shrink-0">
             <div className="min-w-0">
               <span className="block text-[10px] sm:text-xs text-muted-foreground font-medium truncate">{sensor.label}</span>
-              {!hasLiveValue && section !== 'wtp' && (
+              {connection === 'fault' && (
+                <span className="text-[9px] font-bold uppercase text-destructive" role="status">Signal fault</span>
+              )}
+              {!hasLiveValue && connection !== 'fault' && section !== 'wtp' && (
                 <span className="text-[9px] font-bold uppercase tracking-wide text-destructive">No live data</span>
               )}
             </div>

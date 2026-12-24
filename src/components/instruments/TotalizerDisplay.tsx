@@ -7,8 +7,9 @@ interface TotalizerDisplayProps {
 
 const TotalizerDisplay: React.FC<TotalizerDisplayProps> = ({ value, unit }) => {
   const safeVal = Math.max(0, value !== null && Number.isFinite(value) ? value : 0);
-  const digits = (value === null ? '––––––––' : Math.floor(safeVal).toString().padStart(8, '0')).split('');
-  const decimal = value === null ? '––' : (safeVal % 1).toFixed(2).substring(2);
+  const [whole, fraction] = safeVal.toFixed(2).split('.');
+  const digits = (value === null ? '––––––––' : whole.padStart(8, '0')).split('');
+  const decimal = value === null ? '––' : fraction;
 
   return (
     <div className="flex flex-col items-center gap-2 w-full overflow-hidden">
