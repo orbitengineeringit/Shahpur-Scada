@@ -1113,3 +1113,14 @@ test('every additional WTP feedback field has a matching database definition', (
     assert.equal(SENSORS.filter(s=>s.id===sensor.id).length,1);
   }
 });
+
+test('WTP overview and mobile retain hundredths for low flow and tank levels', () => {
+  const { context } = load('src/components/WtpProcessSimulation.tsx', {
+    './WtpPlantDrawing': {}, './WtpProcessSimulation.css': {}, '@/lib/wtpProcessActivity': wtpLive,
+  }, { React: { createElement: (_, props, ...children) => children } });
+  for (const entry of Object.values(wtpLive.wtpProcessReadouts)) assert.equal(entry.decimals, 2, entry.id);
+  for (const value of [0, 0.04, 57.45, -4.31]) {
+    context.sample = value;
+    assert.equal(vm.runInContext('ReadingValue({reading:{value:sample}})[0]', context), value.toFixed(2));
+  }
+});

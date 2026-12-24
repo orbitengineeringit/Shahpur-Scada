@@ -18,7 +18,7 @@ const format = (value: number, decimals: number) => value.toLocaleString('en-IN'
   minimumFractionDigits: decimals,
 });
 
-function ReadingValue({ reading, decimals = 1 }: { reading: Reading; decimals?: number }) {
+function ReadingValue({ reading, decimals = 2 }: { reading: Reading; decimals?: number }) {
   if (reading.value === null) return null;
   return (
     <span className="wtp-reading-value">

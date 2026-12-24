@@ -406,7 +406,7 @@ const getSensorIcon = (tagId: string, label: string) => {
 // Default page sizes based on density
 const PAGE_SIZES = {
   fast: 20,
-  detailed: 50,
+  detailed: 100, // Fit the current 74 WTP signals plus Intake and OHT in one snapshot.
   analytical: 100,
 };
 

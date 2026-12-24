@@ -17,7 +17,7 @@ const LossOfHeadIndicator: React.FC<LossOfHeadIndicatorProps> = ({ value, label 
 
   return (
     <div className="flex w-full max-w-[230px] flex-col items-center gap-2">
-      <svg viewBox="0 0 220 150" className="h-auto w-full drop-shadow-sm" role="img" aria-label={value === null ? label : `${label}: ${value.toFixed(1)} percent`}>
+      <svg viewBox="0 0 220 150" className="h-auto w-full drop-shadow-sm" role="img" aria-label={value === null ? label : `${label}: ${value.toFixed(2)} percent`}>
         <defs>
           <linearGradient id={`loh-column-${label.replace(/\W/g, '')}`} x1="0" y1="1" x2="0" y2="0">
             <stop offset="0%" stopColor="hsl(199 89% 48%)" />
@@ -40,8 +40,8 @@ const LossOfHeadIndicator: React.FC<LossOfHeadIndicatorProps> = ({ value, label 
 
         <path d="M66 78 H86 M134 78 H154" stroke="hsl(var(--muted-foreground))" strokeWidth="4" strokeLinecap="round" />
         <circle cx="110" cy="78" r="28" fill="hsl(var(--card))" stroke="hsl(var(--border))" strokeWidth="3" />
-        <text x="110" y="75" textAnchor="middle" fill={color} fontSize="22" fontWeight="900" fontFamily="ui-monospace, monospace">
-          {value?.toFixed(1) ?? '—'}
+        <text x="110" y="75" textAnchor="middle" fill={color} fontSize={value !== null && value.toFixed(2).length > 5 ? 11 : 14} fontWeight="900" fontFamily="ui-monospace, monospace">
+          {value?.toFixed(2) ?? '—'}
         </text>
         <text x="110" y="91" textAnchor="middle" className="fill-muted-foreground" fontSize="10" fontWeight="800">%</text>
 
