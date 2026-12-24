@@ -1,3 +1,4 @@
+import { chlorineStations, recycleStations } from '@/lib/wtpProcessActivity';
 import { SurfaceWave } from './WtpVessels';
 import { memo, useId, type CSSProperties } from 'react';
 import type { WtpProcessActivity, WtpPumpState, WtpValveFeedback } from '@/lib/wtpProcessActivity';
@@ -378,10 +379,23 @@ export default memo(function WtpMachinery({ backwashLevel, activity }: {
     <Pump x={200} y={701} scale={1.2} name="Air blower" state={activity.fieldDrives.find(d => d.name === 'Air blower')!.state} rpm={null} air />
     <Plinth x={827} y={750} width={143} height={15} />
     <Pump x={900} y={729} scale={1} name="Sludge pump" state={activity.fieldDrives.find(d => d.name === 'Sludge pump')!.state} rpm={null} />
-    <path d="M918 729 h27" stroke="#5a6667" strokeWidth="8" />
-    <path d="M918 727 h27" stroke="#c9d4d0" strokeWidth="2" />
-    <rect x="932" y="722" width="4" height="13" fill={steel} stroke="#4b5960" />
-    <Plinth x={85} y={916} width={129} height={13} />
+    {recycleStations.map(({name,x,y}) => <g key={name}>
+      <Plinth x={x-41} y={y+19} width={82} height={11}/>
+      <Pump x={x} y={y} state={activity.fieldDrives.find(d => d.name === name)!.state} rpm={null} name={name}/>
+    </g>)}
+    {chlorineStations.map(({name,x,y}) => {
+      const state = activity.fieldDrives.find(d => d.name === name)!.state;
+      return <g key={name} transform={`translate(${x} ${y})`}>
+        <g transform="scale(.72)">
+          <svg x="-58" y="-47" width="116" height="86">
+            <WtpMotorArtwork kind="chlorine" name={name} state={state} />
+          </svg>
+        </g>
+        <circle cy="-3" r="4.6" fill={state === 'Run' ? '#2afb96' : state === 'Off' ? '#ff485b' : state === 'Trip' ? '#ffb12b' : '#9aacb8'} stroke="#173c51"/>
+      </g>;
+    })}
+    <g transform="translate(-94 0)">
+    <Plinth x={97} y={916} width={108} height={13} />
     <g data-equipment="Chlorine cylinder" data-state={driveStates.chlorine}>
       <path d="M104 804 Q106 793 148 791 Q193 792 196 804 V894 Q188 911 149 910 Q109 910 104 896 Z" fill={steel} stroke="#78848a" strokeWidth="2" />
       <ellipse cx="150" cy="804" rx="46" ry="9" fill={steel} stroke="#84949a" />
@@ -398,6 +412,7 @@ export default memo(function WtpMachinery({ backwashLevel, activity }: {
         <path className={chlorineFeeding ? 'wtp-machine-metering-stroke' : undefined} d="M-3 2Q0 -2 3 2" fill="none" stroke={chlorineFeeding ? '#de9e29' : '#648089'} strokeWidth="1.4" />
       </g>
       {chlorineFeeding && <path className="wtp-machine-gas" d="M183 796H200" fill="none" stroke="#fff2a2" strokeWidth="2.4" strokeLinecap="round"/>}
+    </g>
     </g>
     <Plinth x={1230} y={901} width={269} height={25} />
     <Pump x={1294} y={873} state={pumpStates[0]} rpm={rpm.transferPumps[0]} name="CWR pump 01" />

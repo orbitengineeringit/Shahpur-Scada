@@ -330,3 +330,15 @@ export function deriveWtpProcessActivity(tags: readonly TagData[], mapping: WtpP
     valves,
   };
 }
+
+// Layout anchors in plant drawing coordinates, shared with pipe ports and labels.
+export const chlorineStations = [
+  { name: 'Pre-Cl 01', x: 57, y: 383 },
+  { name: 'Pre-Cl 02', x: 155, y: 383 },
+  { name: 'Post-Cl 01', x: 143, y: 817 },
+  { name: 'Post-Cl 02', x: 143, y: 896 },
+];
+export const recycleStations = [
+  { name: 'Recycle 01', x: 408, y: 711 },
+  { name: 'Recycle 02', x: 536, y: 711 },
+];
