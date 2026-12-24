@@ -2,7 +2,7 @@ import React, { useState, useEffect, forwardRef, memo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, History, BellRing, FileSpreadsheet, Sun, Moon } from 'lucide-react';
 import { useAlarm } from '@/contexts/AlarmContext';
-import orbitLogo from '@/assets/orbit-logo-optimized.png';
+import OrbitCredit from './OrbitCredit';
 import { useAuth } from '@/contexts/AuthContext';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 
@@ -48,8 +48,8 @@ const Header = memo(forwardRef<HTMLElement>((_, ref) => {
   return (
     <header ref={ref} className="glass-strong header-gradient-border sticky top-0 z-50">
       <div className="container mx-auto px-2 sm:px-4 py-2 sm:py-3">
-        <div className="flex items-center justify-between gap-1 sm:gap-4 overflow-hidden">
-          <div className="flex items-center gap-1 sm:gap-2 md:gap-3 min-w-0 flex-1">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1.5 sm:flex sm:justify-between sm:gap-1.5 lg:gap-3">
+          <div className="contents sm:flex sm:items-center sm:gap-1 lg:gap-3 min-w-0 flex-1">
             {!isHome && (
               <button onClick={() => navigate('/')}
                 className="p-1 sm:p-1.5 md:p-2 rounded-lg sm:rounded-xl bg-secondary/80 hover:bg-secondary transition-all duration-200 hover:scale-105 active:scale-95 flex-shrink-0">
@@ -57,7 +57,7 @@ const Header = memo(forwardRef<HTMLElement>((_, ref) => {
               </button>
             )}
             
-            <div className="flex items-center gap-1 sm:gap-1.5 flex-shrink-0 select-none">
+            <div className="col-start-1 col-end-3 row-start-2 flex items-center gap-1 sm:gap-1.5 flex-shrink-0 select-none">
               <div className="flex flex-col items-start leading-none gap-0.5 sm:gap-1">
                 <span className="text-[6px] sm:text-[8px] font-black tracking-[0.2em] text-cyan-600 dark:text-cyan-400 uppercase px-1.5 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/20 dark:bg-cyan-400/10 dark:border-cyan-400/20">M/S</span>
                 <span className="text-[9px] sm:text-xs md:text-sm font-black tracking-wider bg-gradient-to-r from-cyan-600 via-teal-600 to-emerald-600 dark:from-cyan-400 dark:via-teal-400 dark:to-emerald-400 bg-clip-text text-transparent drop-shadow-sm uppercase font-sans">
@@ -67,17 +67,16 @@ const Header = memo(forwardRef<HTMLElement>((_, ref) => {
             </div>
 
             <div className="w-px h-4 sm:h-5 md:h-6 bg-border/40 flex-shrink-0 hidden sm:block" />
-            <div className="relative flex-shrink-0">
-              <img src={orbitLogo} alt="Orbit" className="h-5 sm:h-6 md:h-8 w-auto" loading="eager" />
-              <div className="absolute inset-0 blur-lg bg-primary/20 rounded-full -z-10" />
-            </div>
-            <h1 className="text-[11px] sm:text-sm md:text-lg lg:text-2xl font-bold text-foreground tracking-tight whitespace-nowrap truncate min-w-0">
+            <h1 className={`${isHome ? 'col-span-2' : 'col-start-2'} row-start-1 text-xs min-[360px]:text-sm sm:text-xs md:text-sm lg:text-xl xl:text-2xl font-bold text-foreground tracking-tight whitespace-nowrap truncate min-w-0`}>
               Shahpur <span className="text-gradient-primary">SCADA</span>
-              <span className="hidden md:inline text-[10px] lg:text-xs font-normal text-muted-foreground ml-2">Package-6i</span>
+              <span className="hidden lg:inline text-[10px] lg:text-xs font-normal text-muted-foreground ml-2">Package-6i</span>
             </h1>
           </div>
 
-          <div className="flex items-center justify-end gap-0.5 sm:gap-1 md:gap-2 flex-shrink-0 ml-1 sm:ml-auto">
+          <div className="col-start-2 col-end-4 row-start-2 justify-self-end sm:border-r sm:border-border/70 sm:pr-2 lg:pr-5">
+            <OrbitCredit />
+          </div>
+          <div className="col-start-3 row-start-1 flex items-center justify-end gap-0.5 sm:gap-1 lg:gap-2 flex-shrink-0 ml-1 sm:ml-0">
             <Tooltip>
               <TooltipTrigger asChild>
                 <button onClick={toggleTheme}
