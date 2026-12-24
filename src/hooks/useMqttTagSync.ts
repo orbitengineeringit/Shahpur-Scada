@@ -1,7 +1,8 @@
 import { useCallback, useRef, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import type { MqttMessage } from '@/contexts/MqttContext';
-import { resolveWtpMotorFeedback, WTP_INVALID_FEEDBACK, wtpMotorFeedback } from '../../supabase/functions/_shared/wtpEquipment';
+import { resolveWtpMotorFeedback, wtpMotorFeedback } from '../../supabase/functions/_shared/wtpEquipment';
+import { engineeringNumber, intakeTotalizer } from '../../supabase/functions/_shared/measurement';
 import { type TagData, getDefaultSetpoints } from '@/contexts/ScadaContext';
 import { toast } from 'sonner';
 import { useAlarm } from '@/contexts/AlarmContext';
@@ -11,7 +12,7 @@ import {
   VALID_OHT_KEYS, VALID_INTAKE_KEYS, VALID_WTP_KEYS,
   ShahpurSensor, PT_TO_PUMP_MAP,
 } from '@/config/shahpurSensors';
-import { normalizeTelemetryValue, sanitizeRtuValue, TELEMETRY_LIVE_MS, TELEMETRY_OFFLINE_MS } from '@/lib/telemetryQuality';
+import { normalizeTelemetryValue, TELEMETRY_LIVE_MS, TELEMETRY_OFFLINE_MS } from '@/lib/telemetryQuality';
 
 interface TagUpdate {
   tagId: string;
@@ -319,40 +320,29 @@ export const useMqttTagSync = (
     const effectivePayload: Record<string, string | number> = { ...payload };
     if (section === 'intake') {
       const getVal = (...keys: string[]): number | undefined => {
-        for (const k of keys) {
-          if (payload[k] !== undefined && payload[k] !== '' && payload[k] !== null) {
-            const n = Number(payload[k]);
-            if (!isNaN(n)) return n;
-          }
-          const match = Object.keys(payload).find(pk => pk.toUpperCase() === k.toUpperCase());
-          if (match !== undefined && payload[match] !== undefined && payload[match] !== '' && payload[match] !== null) {
-            const n = Number(payload[match]);
-            if (!isNaN(n)) return n;
-          }
-        }
-        return undefined;
+        const names = new Set(keys.map(key => key.toUpperCase()));
+        const values = Object.entries(payload).filter(([key]) => names.has(key.toUpperCase())).map(([, raw]) => engineeringNumber(raw));
+        return values.some(value => !Object.is(value, values[0])) ? NaN : values[0];
       };
 
       const inH = getVal('INLETTOTLIZER1', 'INLETTOTALIZER1', 'INTotalizer1H', 'INTOTALIZER1H');
       const inL = getVal('INLETTOTLIZER2', 'INLETTOTALIZER2', 'INTotalizer1L', 'INTOTALIZER1L');
-      if (inH !== undefined && inL !== undefined) {
-        const high = Math.max(0, sanitizeRtuValue(inH));
-        const low = Math.max(0, sanitizeRtuValue(inL));
-        effectivePayload['INT_TOTALIZER_IN_COMBINED'] = ((65535 * high) + low) / 100;
+      const inMeter = intakeTotalizer(inH, inL);
+      if (inMeter !== undefined) {
+        effectivePayload['INT_TOTALIZER_IN_COMBINED'] = inMeter ?? NaN;
       }
 
       const outH = getVal('OUTLETTOTLIZER1', 'OUTLETTOTALIZER1', 'OUTTotalizer1H', 'OUTTOTALIZER1H');
       const outL = getVal('OUTLETTOTLIZER2', 'OUTLETTOTALIZER2', 'OUTTotalizer1L', 'OUTToalizer1L', 'OUTTOTALIZER1L');
-      if (outH !== undefined && outL !== undefined) {
-        const high = Math.max(0, sanitizeRtuValue(outH));
-        const low = Math.max(0, sanitizeRtuValue(outL));
-        effectivePayload['INT_TOTALIZER_OUT_COMBINED'] = ((65535 * high) + low) / 100;
+      const outMeter = intakeTotalizer(outH, outL);
+      if (outMeter !== undefined) {
+        effectivePayload['INT_TOTALIZER_OUT_COMBINED'] = outMeter ?? NaN;
       }
     }
 
     // Build map of latest values in this message cycle to support MIV cross-checks
     const latestValues = new Map<string, number>();
-    tags.forEach(t => latestValues.set(t.id, t.value));
+    tags.forEach(t => { if (t.status === 'connected') latestValues.set(t.id, t.value); });
 
     if (section === 'wtp') {
       for (const motor of wtpMotorFeedback) {
@@ -429,32 +419,20 @@ export const useMqttTagSync = (
       );
       if (!sensor) continue;
 
-      // Universal sanitize ensures all incoming PLC values (even garbage/near-zero noise)
-      // are converted to clean numbers. Negative values are preserved ONLY for sensors that support it (OHT1 flow).
-      const allowNegative = sensor.min < 0 || sensor.id === 'OHT1-Flow';
-      const sanitizedValue = sensor.subsection === 'OHT-2'
-        ? (String(rawValue).trim() ? Number(rawValue) : NaN)
-        : sanitizeRtuValue(rawValue, allowNegative);
-      // WTP equipment_data already contains engineering values. In particular,
-      // LOH_FB1 and LOH_FB2 are direct percentages and must not be rescaled.
-      const value = sanitizedValue;
-
       const sensorId = sensor.id;
       const existingTag = tags.find(t => t.id === sensorId);
       alarmActiveSince.current.delete(`${sensorId}-Disconnect`);
 
-      // Signal Validation: normalizeTelemetryValue returns sanitized value clamped to valid bounds
-      const validatedValue = normalizeTelemetryValue(value, sensor);
-
-      const isNaNOrInfinite = rawValue === WTP_INVALID_FEEDBACK || !Number.isFinite(validatedValue);
-      if (isNaNOrInfinite) {
+      const validatedValue = normalizeTelemetryValue(rawValue, sensor);
+      if (validatedValue === null) {
+        latestValues.delete(sensorId);
         alarmActiveSince.current.delete(`${sensorId}-TripAlarm`);
         const faultKey = `${sensorId}-SignalFault`;
         const faultStart = alarmActiveSince.current.get(faultKey);
         if (!faultStart) {
           alarmActiveSince.current.set(faultKey, nowTime);
         } else if (nowTime - faultStart > 30000) {
-          const msg = `Sensor Fault: ${sensor.label} (${sensorId}) is reading corrupt value: ${value}.`;
+          const msg = `Sensor Fault: ${sensor.label} (${sensorId}) has an invalid reading.`;
           addAlarm({
             tagId: sensorId, tagConfigId: existingTag?.dbId, label: sensor.label,
             value: 0, unit: sensor.unit, type: 'Low', message: msg,
@@ -463,27 +441,25 @@ export const useMqttTagSync = (
         }
         const receivedAt = message.timestamp instanceof Date ? message.timestamp : new Date();
         setter(prev => prev.map(t => t.id === sensorId
-          ? { ...t, status: 'fault' as const, isActive: false, lastDataTime: receivedAt, mqttTopic: topic, source: 'mqtt' as const }
+          ? { ...t, status: 'fault' as const, isActive: false, timestamp: receivedAt, lastDataTime: receivedAt, mqttTopic: topic, source: 'mqtt' as const }
           : t));
         continue;
       }
 
       alarmActiveSince.current.delete(`${sensorId}-SignalFault`);
 
-      // Keep validated WTP register readings consistent with the cloud collector.
-      // Other stations retain the rate-of-change limiter.
+      const value = validatedValue;
+      // Report rapid changes without substituting a synthetic measurement.
       const prevVal = existingTag ? existingTag.value : null;
-      let rawValueAdjusted = validatedValue;
       if (section !== 'wtp' && sensor.subsection !== 'OHT-2' && prevVal !== null && existingTag.status === 'connected') {
         const delta = Math.abs(validatedValue - prevVal);
         if (sensor.instrumentType === 'pt' || sensor.instrumentType === 'combined_pt') {
-          if (delta > 3.0) { // Clamping instantaneous spikes > 3.0 Bar
-            rawValueAdjusted = validatedValue > prevVal ? prevVal + 0.5 : prevVal - 0.5;
+          if (delta > 3.0) { // Detect instantaneous spikes > 3.0 Bar
             const noiseKey = `${sensorId}-ROCNoise`;
             const noiseStart = alarmActiveSince.current.get(noiseKey);
             if (!noiseStart) {
               alarmActiveSince.current.set(noiseKey, nowTime);
-              const msg = `Sensor Warning: Pressure Sensor Noise detected on ${sensor.label} (Raw change of ${delta.toFixed(2)} Bar clamped to 0.5 Bar)`;
+              const msg = `Sensor Warning: Pressure Sensor Noise detected on ${sensor.label} (Raw change of ${delta.toFixed(2)} Bar)`;
               addAlarm({
                 tagId: sensorId, tagConfigId: existingTag?.dbId, label: sensor.label,
                 value: value, unit: sensor.unit, type: 'Low', message: msg,
@@ -496,13 +472,12 @@ export const useMqttTagSync = (
         } else if (sensor.instrumentType === 'lt') {
           const isMetres = sensor.unit === 'm';
           const threshold = isMetres ? 1.5 : 20.0;
-          if (delta > threshold) { // Clamping level spikes > 1.5m or > 20%
-            rawValueAdjusted = validatedValue > prevVal ? prevVal + (isMetres ? 0.14 : 2.0) : prevVal - (isMetres ? 0.14 : 2.0);
+          if (delta > threshold) { // Detect level spikes > 1.5m or > 20%
             const noiseKey = `${sensorId}-ROCNoise`;
             const noiseStart = alarmActiveSince.current.get(noiseKey);
             if (!noiseStart) {
               alarmActiveSince.current.set(noiseKey, nowTime);
-              const msg = `Sensor Warning: Level Sensor Noise detected on ${sensor.label} (Raw change of ${delta.toFixed(2)} ${sensor.unit} clamped)`;
+              const msg = `Sensor Warning: Level Sensor Noise detected on ${sensor.label} (Raw change of ${delta.toFixed(2)} ${sensor.unit})`;
               addAlarm({
                 tagId: sensorId, tagConfigId: existingTag?.dbId, label: sensor.label,
                 value: value, unit: sensor.unit, type: 'Low', message: msg,
@@ -515,15 +490,7 @@ export const useMqttTagSync = (
         }
       }
 
-      // --- MLTCV Layer 1: Numeric Precision (Rounding) ---
-      let roundedValue = rawValueAdjusted;
-      if (sensor.instrumentType === 'pt' || sensor.instrumentType === 'combined_pt' || sensor.instrumentType === 'lt' || sensor.instrumentType === 'ph' || sensor.instrumentType === 'chlorine' || sensor.instrumentType === 'temperature') {
-        roundedValue = Math.round(rawValueAdjusted * 100) / 100;
-      } else if (sensor.instrumentType === 'flow' || sensor.instrumentType === 'kw' || sensor.instrumentType === 'turbidity') {
-        roundedValue = Math.round(rawValueAdjusted * 10) / 10;
-      }
-
-      const displayValue = section === 'wtp' || sensor.subsection === 'OHT-2' ? validatedValue : roundedValue;
+      const displayValue = validatedValue;
       latestValues.set(sensorId, displayValue);
 
       // --- MLTCV Layer 3: Level vs Flow Validation (Echo Jitter Protection) ---
@@ -1026,9 +993,9 @@ export const useMqttTagSync = (
     // -- Ultra-MIV Rule 7: Water Quality Potability Safety Alert --
     if (section === 'wtp') {
       const flowIn = latestValues.get('WTP-Flow-OUT') || 0;
-      const ph = latestValues.get('WTP-PH') || 7.0;
-      const chlorine = latestValues.get('WTP-CL') || 0.5;
-      const turbidity = latestValues.get('WTP-TA') || 1.0;
+      const ph = latestValues.get('WTP-PH') ?? 7.0;
+      const chlorine = latestValues.get('WTP-CL') ?? 0.5;
+      const turbidity = latestValues.get('WTP-TA') ?? 1.0;
       
       const flowTag = tags.find(t => t.id === 'WTP-Flow-OUT');
       const phTag = tags.find(t => t.id === 'WTP-PH');

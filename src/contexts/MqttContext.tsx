@@ -6,6 +6,7 @@ import { logError, logDebug, logWarn, logInfo } from '@/lib/errorLogger';
 import { MQTT_TOPICS, ALL_MQTT_TOPICS, TOPIC_TO_SECTION, DEFAULT_MQTT_TOPICS, setTopicsFromDb } from '@/config/shahpurSensors';
 
 import { decodeWtpEquipment, normalizeWtpFields } from '../../supabase/functions/_shared/wtpEquipment';
+import { mergePacketFields, parsePayload } from '../../supabase/functions/_shared/rtuPayload';
 
 export interface MqttConfig {
   id?: string;
@@ -184,84 +185,6 @@ export const MqttProvider: React.FC<{ children: ReactNode; onMessage?: (message:
     return () => clearInterval(interval);
   }, []);
 
-  const parsePayload = useCallback((payload: string): Record<string, string | number>[] => {
-    const results: Record<string, string | number>[] = [];
-    try {
-      const parsed = JSON.parse(payload);
-      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-        if (parsed.equipment_data && typeof parsed.equipment_data === 'object' && !Array.isArray(parsed.equipment_data)) {
-          Object.entries(parsed.equipment_data).forEach(([key, val]) => {
-            if (typeof val !== 'number' && typeof val !== 'string') return;
-            const parsedVal = typeof val === 'number' ? val : (isNaN(Number(val)) || val === '' || val === null ? val : Number(val));
-            results.push({ [key]: parsedVal });
-          });
-          return results;
-        }
-
-        // Handle params.r_data format (e.g. { params: { r_data: [ { name: "PT_01", value: "10" } ] } })
-        const rData = parsed.params?.r_data || parsed.r_data;
-        if (Array.isArray(rData)) {
-          rData.forEach((item: any) => {
-            if (item && item.name !== undefined && item.value !== undefined) {
-              // Skip items where the PLC error flag indicates a sensor fault (err !== '0')
-              if (item.err !== undefined && String(item.err) !== '0') {
-                if (parsed.params?.id === '00601924123100045318') results.push({ [item.name]: NaN });
-                return;
-              }
-              const val = typeof item.value === 'number' ? item.value : (isNaN(Number(item.value)) || item.value === '' || item.value === null ? item.value : Number(item.value));
-              results.push({ [item.name]: val });
-            }
-          });
-          return results;
-        }
-
-        // Handle {TAG: "NAME", VALUE: x} shape (legacy broker format)
-        const keys = Object.keys(parsed);
-        const hasTag = keys.some(k => k.toUpperCase() === 'TAG');
-        const hasVal = keys.some(k => k.toUpperCase() === 'VALUE');
-        if (hasTag && hasVal && keys.length <= 3) {
-          const tagKey = keys.find(k => k.toUpperCase() === 'TAG')!;
-          const valKey = keys.find(k => k.toUpperCase() === 'VALUE')!;
-          const tagName = String(parsed[tagKey]);
-          const val = parsed[valKey];
-          const rawVal = typeof val === 'object' && val !== null && 'value' in val ? (val as any).value : val;
-          const parsedVal = typeof rawVal === 'number' ? rawVal : (isNaN(Number(rawVal)) || rawVal === '' || rawVal === null ? rawVal : Number(rawVal));
-          results.push({ [tagName]: parsedVal });
-          return results;
-        }
-        Object.entries(parsed).forEach(([key, value]) => {
-          if (key === 'params') return;
-          if (typeof value === 'object' && value !== null && 'value' in value) {
-            const val = (value as { value: number | string }).value;
-            const parsedVal = typeof val === 'number' ? val : (isNaN(Number(val)) || val === '' || val === null ? val : Number(val));
-            results.push({ [key]: parsedVal });
-          } else {
-            const parsedVal = typeof value === 'number' ? value : (isNaN(Number(value)) || value === '' || value === null ? value as string : Number(value));
-            results.push({ [key]: parsedVal });
-          }
-        });
-      } else if (Array.isArray(parsed)) {
-        parsed.forEach(item => {
-          if (item && item.name !== undefined && item.value !== undefined) {
-            const val = typeof item.value === 'number' ? item.value : (isNaN(Number(item.value)) || item.value === '' || item.value === null ? item.value : Number(item.value));
-            results.push({ [item.name]: val });
-          } else {
-            results.push(item);
-          }
-        });
-      }
-    } catch {
-      const jsonRegex = /\{[^}]+\}/g;
-      const matches = payload.match(jsonRegex);
-      if (matches) {
-        matches.forEach(match => {
-          try { results.push(JSON.parse(match)); } catch { }
-        });
-      }
-    }
-    return results;
-  }, []);
-
   const determineSectionFromTopic = useCallback((topic: string, payloadStr?: string): { section: 'oht' | 'intake' | 'wtp' | 'unknown'; subsection?: string } => {
     if (payloadStr && /"id"\s*:\s*"00601924123100045318"/.test(payloadStr)) return { section: 'oht', subsection: 'OHT-2' };
     const cleanTopic = topic.trim();
@@ -379,7 +302,7 @@ export const MqttProvider: React.FC<{ children: ReactNode; onMessage?: (message:
         const parts = () => parsePayload(payloadStr).flatMap(part => Object.entries(part));
         const combinedPayload = section === 'wtp'
           ? decodeWtpEquipment(payloadStr) ?? normalizeWtpFields(parts())
-          : Object.fromEntries(parts());
+          : mergePacketFields(parts());
         const message: MqttMessage = { topic, payload: combinedPayload, timestamp: new Date(), section, subsection, rawPayload: payloadStr };
         throttledUpdate(message);
         setMessageCount(prev => prev + 1);
@@ -417,7 +340,7 @@ export const MqttProvider: React.FC<{ children: ReactNode; onMessage?: (message:
       isConnectingRef.current = false;
       setLastError(error instanceof Error ? error.message : 'Connection failed');
     }
-  }, [config, isConnecting, isConnected, parsePayload, determineSectionFromTopic]);
+  }, [config, isConnecting, isConnected, determineSectionFromTopic]);
 
   useEffect(() => { connectRef.current = connect; }, [connect]);
   useEffect(() => {

@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
 
+const measurement = require('../supabase/functions/_shared/measurement.ts');
+const packet = require('../supabase/functions/_shared/rtuPayload.ts');
 let sharedWtp;
 function load(file, stubs = {}, extra = {}) {
   const raw = fs.readFileSync(file, 'utf8').replace(/import\.meta/g, '({env:{}})');
@@ -12,7 +14,9 @@ function load(file, stubs = {}, extra = {}) {
   }).outputText;
   const exports = {};
   if (file !== 'supabase/functions/_shared/wtpEquipment.ts' && !sharedWtp) sharedWtp = load('supabase/functions/_shared/wtpEquipment.ts').exports;
-  stubs = { '../_shared/wtpEquipment.ts':sharedWtp, '../../supabase/functions/_shared/wtpEquipment':sharedWtp, ...stubs };
+  stubs = { '../_shared/measurement.ts': measurement, './measurement.ts': measurement,
+    '../../supabase/functions/_shared/measurement': measurement, '../_shared/rtuPayload.ts': packet,
+    '../_shared/wtpEquipment.ts':sharedWtp, '../../supabase/functions/_shared/wtpEquipment':sharedWtp, ...stubs };
   const context = vm.createContext({exports,require:name=>name in stubs ? stubs[name] : (name.startsWith('@/') ? {} : require(name)),
     console,Date,Map,Set,Number,JSON,Promise,setTimeout,clearTimeout,...extra});
   vm.runInContext(code,context,{filename:file});
@@ -25,7 +29,8 @@ const cloud = load('src/hooks/useCloudTelemetrySync.ts',{
 const backend = load('supabase/functions/scada-ingest/index.ts',{
   'https://esm.sh/@supabase/supabase-js@2.45.0':{},'npm:mqtt@5.10.4':{},
 },{Deno:{env:{get:()=>undefined},serve:()=>{}}}).context;
-const {mapReadings,parsePayload,SENSORS,topicSetup} = vm.runInContext('({mapReadings,parsePayload,SENSORS,topicSetup})',backend);
+const {parsePayload}=packet;
+const {mapReadings,SENSORS,topicSetup} = vm.runInContext('({mapReadings,SENSORS,topicSetup})',backend);
 const map = (section,payload,subsection) => mapReadings({section,subsection,payload,topic:'test',timestamp:new Date()});
 const tag={id:'WTP-LT-BW',value:40,min:0,max:100,unit:'%',instrumentType:'lt',status:'connected',lastDataTime:new Date('2026-09-19T12:00:00Z')};
 
@@ -41,7 +46,7 @@ test('OHT-1 retains four instruments and OHT-2 maps five exact RTU measurements'
   const [fault]=map('oht',bad,'OHT-2');
   assert.equal(fault.quality,'fault');
   assert.equal(fault.value,null);
-  assert.equal(quality.normalizeTelemetryValue(-2786.41,{id:'OHT2-Flow',min:-50,max:50}),-2786.41);
+  assert.equal(quality.normalizeTelemetryValue(-2786.41,{id:'OHT2-Flow',instrumentType:'flow',min:-50,max:50}),-2786.41);
   const readings=map('oht',{OHT_LT:'59.8292',OHT_PT_1:'10.0625',OHT_FLOW:'0',OHT_POSICUMVALUE:'1542.12'},'OHT-1');
   assert.equal(readings.find(r=>r.tag_id==='OHT1-Flow').value,0);
   assert.equal(readings.find(r=>r.tag_id==='OHT1-Totalizer').value,1542.12);
@@ -52,13 +57,13 @@ test('WTP saturation and installed outlet flow survive mapping',()=>{
   assert.equal(readings.find(r=>r.tag_id==='WTP-Flow-IN'),undefined);
   assert.equal(readings.find(r=>r.tag_id==='WTP-Flow-OUT').quality,'good');
 });
-test('explicit instrument errors remain faults and out-of-range readings still sanitize',()=>{
+test('explicit instrument errors remain faults and out-of-range levels never become good zeroes',()=>{
   const payload=Object.assign({},...parsePayload(JSON.stringify({params:{r_data:[{name:'BW_LT',value:'50',err:'1'},{name:'CWR_LT',value:'9999',err:'0'}]}})));
   const readings=map('wtp',payload);
   assert.equal(readings.find(row => row.tag_id === 'WTP-LT-BW')?.quality, 'fault');
   assert.equal(readings.find(row => row.tag_id === 'WTP-LT-BW')?.value, null);
-  assert.equal(readings.find(row => row.tag_id === 'WTP-LT-CW')?.value, 0);
-  assert.equal(readings.find(row => row.tag_id === 'WTP-LT-CW')?.quality, 'good');
+  assert.equal(readings.find(row => row.tag_id === 'WTP-LT-CW')?.value, null);
+  assert.equal(readings.find(row => row.tag_id === 'WTP-LT-CW')?.quality, 'fault');
   assert.equal(map('wtp',{}).length,0);
 });
 test('configured legacy topic does not remove commissioned intake path',()=>{
@@ -539,10 +544,18 @@ test('Garud request routes all four stations without fabricating missing flow or
   assert.equal(unit.wtp.chlorine, 0);
   assert.equal(unit.wtp.cwrLevel, undefined);
   assert.deepEqual(unit.pumps, []);
+  readings = [row('INT-Flow-OUT', 250), row('WTP-Flow-OUT', 226.88), row('OHT1-Flow', 75),
+    row('WTP-PH', 15), row('INT-PT1', null, 'fault'), row('WTP-TA-IN', 170)];
+  await handler(request);
+  assert.equal(sent[1].intake.outletFlow_mld, 6);
+  assert.equal(sent[1].wtpUnits[0].wtp.outletFlow_mld, 5.4451);
+  assert.equal(sent[1].wtpUnits[0].ohts[0].inletFlow_mld, 1.8);
+  assert.equal(sent[1].wtpUnits[0].wtp.treatedPh, undefined);
+  assert.equal(sent[1].wtpUnits[0].wtp.rawTurbidity, 170);
   readings = [row('OHT2-Flow', -2786.41)];
   const skipped = await (await handler(request)).json();
   assert.equal(skipped.proof.status, 204);
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 2);
   assert.equal(skipped.proof.invalid_readings['OHT2-Flow'].value, -2786.41);
 });
 
@@ -572,9 +585,9 @@ test('Intake PLC active keys, equipment_data extraction, and WTP LOH/ROF ranges 
   assert.equal(intakeReadings.find(r => r.tag_id === 'INT-Pump1')?.value, 1);
 
   const wtpReadings = map('wtp', parsed);
-  assert.equal(wtpReadings.find(r => r.tag_id === 'WTP-ROF-FB1')?.value, 82.65);
-  assert.equal(wtpReadings.find(r => r.tag_id === 'WTP-LOH-FB1')?.value, 16.64);
-  assert.equal(wtpReadings.find(r => r.tag_id === 'WTP-LOH-FB2')?.value, 12.59);
+  assert.equal(wtpReadings.find(r => r.tag_id === 'WTP-ROF-FB1')?.value, 82.652);
+  assert.equal(wtpReadings.find(r => r.tag_id === 'WTP-LOH-FB1')?.value, 16.6369);
+  assert.equal(wtpReadings.find(r => r.tag_id === 'WTP-LOH-FB2')?.value, 12.5902);
   assert.equal(wtpReadings.filter(r => r.tag_id.startsWith('WTP-LOH-')).length, 2);
   assert.equal(map('wtp', { LOH_FB2: 12.5902 }).map(r => r.tag_id).join(','), 'WTP-LOH-FB2');
   assert.equal(SENSORS.find(s => s.id === 'WTP-ROF-FB1')?.mqttKey, 'ROF_FB1');
@@ -682,7 +695,7 @@ test('OHT-1 payload parses correctly and preserves negative flow', () => {
   const tot = readings.find(r => r.tag_id === 'OHT1-Totalizer');
 
   assert.ok(pt, 'OHT1-PT should be mapped');
-  assert.equal(pt.value, 0.01);
+  assert.equal(pt.value, 0.00997485);
   assert.equal(pt.quality, 'good');
 
   assert.ok(lt, 'OHT1-LT should be mapped');
@@ -690,16 +703,14 @@ test('OHT-1 payload parses correctly and preserves negative flow', () => {
   assert.equal(lt.quality, 'good');
 
   assert.ok(flow, 'OHT1-Flow should be mapped');
-  assert.equal(flow.value, -10.52);
+  assert.equal(flow.value, -10.5181);
   assert.equal(flow.quality, 'good');
 
   assert.ok(tot, 'OHT1-Totalizer should be mapped');
   assert.equal(tot.value, 9254);
   assert.equal(tot.quality, 'good');
 
-  // Verify telemetryQuality sanitize and normalize also preserve negative flow when allowed
-  assert.equal(quality.sanitizeRtuValue("-10.5181", true), -10.5181);
-  assert.equal(quality.sanitizeRtuValue("-10.5181", false), 0.0);
+  assert.equal(quality.normalizeTelemetryValue("-10.5181", { min: 0, max: 50 }), null);
   assert.equal(quality.normalizeTelemetryValue("-10.5181", { min: -50, max: 50 }), -10.5181);
 });
 
@@ -907,11 +918,11 @@ test('WTP original bytes preserve named readings inside repeated anonymous membe
   const decoded = sharedWtp.decodeWtpEquipment(raw);
   const rows = new Map(map('wtp', decoded).map(row => [row.tag_id,row]));
   assert.equal(rows.get('WTP-LT-CW').quality,'good');
-  assert.equal(rows.get('WTP-LT-CW').value,7.86);
+  assert.equal(rows.get('WTP-LT-CW').value,7.8615);
   assert.equal(rows.get('WTP-FLASH_MIXER_RUN_FB').value,1);
   assert.equal(rows.get('WTP-CWR_VALVE1_OPEN_FB').value,1);
   assert.equal(rows.get('WTP-PH-IN').value,8.5);
-  assert.equal(rows.get('WTP-PLC-PT3').value,1.01);
+  assert.equal(rows.get('WTP-PLC-PT3').value,1.0065);
   assert.equal(rows.has('WTP-HeaderPT'),false);
   assert.equal(sharedWtp.decodeWtpEquipment('{"":{"TOTALIZER":"604","OUTLET_FLOW":0},"":"1"}').TOTALIZER,604);
 });
@@ -940,13 +951,13 @@ test('WTP zero placeholders only yield to one valid measurement, regardless of p
       VALVE4_OPEN_FB: 1, VALVE4_CLOSE_FB: 0,
     })) assert.equal(decoded[key], value, key);
     const rows = new Map(map('wtp', decoded).map(row => [row.tag_id, row]));
-    assert.equal(rows.get('WTP-LT-CW').value, 43.52);
+    assert.equal(rows.get('WTP-LT-CW').value, 43.5203);
     assert.equal(rows.get('WTP-ROF-FB1').quality, 'good');
     const headLoss = rows.get('WTP-LOH-FB2');
-    assert.equal(headLoss.value, -4.31);
+    assert.equal(headLoss.value, -4.3061);
     assert.equal(headLoss.quality, 'good');
     const tag = load('src/config/shahpurSensors.ts').exports.WTP_SENSORS.find(s => s.id === headLoss.tag_id);
-    assert.equal(wtpLive.readWtpTelemetry(cloud.applyCloudReading(tag, headLoss)).value, -4.31);
+    assert.equal(wtpLive.readWtpTelemetry(cloud.applyCloudReading(tag, headLoss)).value, -4.3061);
   }
   const conflicts = sharedWtp.normalizeWtpFields([
     ['PT2', '0'], ['PT2', '1'], ['PT2', '2'], ['PT2', '0'],
@@ -998,7 +1009,7 @@ test('WTP direct and persisted readings use the same precision and range rules',
   const decoded = sharedWtp.decodeWtpEquipment('{"OUTLET_FLOW":0,"CLR_EFM_FLOW":0.036,"CWR_TURBIDITY_SCALED":0.044,"CWR_TURBIDITY_SCALED":0,"LOH02_SCALED":-4.3061,"LOH_FB2":0,"BACKWASH_TANK":100.886}');
   const persisted = new Map(map('wtp', decoded).map(row => [row.tag_id, row]));
   for (const [id, expected] of Object.entries({
-    'WTP-Flow-OUT': 0.04, 'WTP-TA': 0.04, 'WTP-LOH-FB2': -4.31, 'WTP-LT-BW': 100,
+    'WTP-Flow-OUT': 0.036, 'WTP-TA': 0.044, 'WTP-LOH-FB2': -4.3061, 'WTP-LT-BW': 100,
   })) {
     const sensor = sensors.find(sensor => sensor.id === id);
     const row = persisted.get(id);
@@ -1021,8 +1032,64 @@ test('WTP overview and mobile retain hundredths for low flow and tank levels', (
     './WtpPlantDrawing': {}, './WtpProcessSimulation.css': {}, '@/lib/wtpProcessActivity': wtpLive,
   }, { React: { createElement: (_, props, ...children) => children } });
   for (const entry of Object.values(wtpLive.wtpProcessReadouts)) assert.equal(entry.decimals, 2, entry.id);
+  assert.equal(vm.runInContext('ReadingValue({reading:{value:0.0034}})[0]', context), '0.0034');
   for (const value of [0, 0.04, 57.45, -4.31]) {
     context.sample = value;
     assert.equal(vm.runInContext('ReadingValue({reading:{value:sample}})[0]', context), value.toFixed(2));
   }
+});
+
+test('all station tags keep valid readings, zeros and quality across cloud and direct MQTT', () => {
+  const configured = load('src/config/shahpurSensors.ts').exports.ALL_SENSORS;
+  const probes = [
+    ['WTP-Flow-OUT', 226.8812], ['WTP-ROF-FB1', 551.1], ['WTP-OCFM', 551.1],
+    ['INT-Flow-IN', 201], ['INT-Flow-OUT', 659.1], ['OHT1-Flow', -61.2], ['OHT2-Flow', 85],
+    ['WTP-Totalizer-OUT', 1000000.23], ['OHT1-Totalizer', 1000000], ['OHT2-Totalizer2', 1000000],
+    ['WTP-TA-IN', 250.04], ['WTP-CL', 21.42], ['WTP-PT1', 10.0625], ['INT-HeaderPT', 10.009],
+    ['WTP-PH', 0.003], ['OHT1-PT', 10.0625], ['WTP-LOH-FB2', -4.3],
+  ];
+  for (const [id, value] of probes) {
+    const sensor = SENSORS.find(s => s.id === id);
+    const ui = configured.find(s => s.id === id);
+    const row = map(sensor.section, { [sensor.mqttKey]: String(value) }, sensor.subsection).find(r => r.tag_id === id);
+    assert.equal(row?.quality, 'good', id);
+    assert.equal(row.value, value, id);
+    assert.equal(quality.normalizeTelemetryValue(String(value), ui), value, id);
+    assert.equal(cloud.applyCloudReading(ui, row).value, value, id);
+  }
+  for (const sensor of SENSORS) {
+    const ui = configured.find(s => s.id === sensor.id);
+    assert.ok(ui, sensor.id);
+    for (const value of [0, 1e30]) {
+      const payload = { [sensor.mqttKey]: value };
+      if (sensor.section === 'intake' && sensor.instrumentType === 'totalizer') {
+        payload[sensor.mqttKey.replace(/1$/, '2')] = 0;
+      }
+      const row = map(sensor.section, payload, sensor.subsection).find(r => r.tag_id === sensor.id);
+      assert.equal(row?.quality, value === 0 ? 'good' : 'fault', sensor.id);
+      assert.equal(row.value, value === 0 ? 0 : null, sensor.id);
+      assert.equal(quality.normalizeTelemetryValue(value, ui), row.value, sensor.id);
+      assert.equal(cloud.applyCloudReading(ui, row).status, value === 0 ? 'connected' : 'fault', sensor.id);
+    }
+  }
+});
+
+test('range failures cannot manufacture a valid zero, a pump state or partial counters', () => {
+  for (const bad of [' ', null, false, '12bar', '0xff', '1e-900', 1.2e-38, NaN, Infinity, -5, 99999, 3.4e38]) {
+    const row = map('wtp', {OUTLET_FLOW: bad})[0];
+    assert.equal(row.quality, 'fault', String(bad));
+    assert.equal(row.value, null);
+  }
+  for (const payload of [{PUMP1_PT1_ACT: 999}, {INLETTOTLIZER1: -1, INLETTOTLIZER2: 9},
+    {OUTLETTOTLIZER1: 2.5, OUTLETTOTLIZER2: 10}, {OUTLETTOTLIZER1: 1, OUTLETTOTLIZER2: 65536}]) {
+    const rows = map('intake', payload);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].quality, 'fault');
+    assert.equal(rows[0].value, null);
+  }
+  const readings = map('wtp', sharedWtp.decodeWtpEquipment(
+    '{"OUTLET_FLOW":226.88,"OUTLET_FLOW":0,"ROF_SCALED":0,"ROF_SCALED":0,"CWR_PH_SCALED":15,"TOTALIZER":13010}'));
+  assert.deepEqual(Object.fromEntries(readings.map(row => [row.tag_id, row.value])), {
+    'WTP-Flow-OUT':226.88, 'WTP-ROF-FB1':0, 'WTP-PH':null, 'WTP-Totalizer-OUT':13010,
+  });
 });

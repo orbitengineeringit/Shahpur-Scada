@@ -1,6 +1,8 @@
 /// <reference path="./deno.d.ts" />
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, normalizeWtpReading, resolveWtpMotorFeedback, WTP_INVALID_FEEDBACK, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
+import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, resolveWtpMotorFeedback, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
+import { engineeringNumber, intakeTotalizer, validateMeasurement } from '../_shared/measurement.ts';
+import { mergePacketFields, parsePayload } from '../_shared/rtuPayload.ts';
 import mqtt from "npm:mqtt@5.10.4";
 
 const corsHeaders = {
@@ -38,31 +40,6 @@ type ParsedMessage = {
   subsection?: string;
   timestamp: Date;
 };
-
-function sanitizeRtuValue(val: number | null | undefined, allowNegative: boolean = false): number {
-  if (val === null || val === undefined) return 0.0;
-  if (!Number.isFinite(val)) return 0.0;
-  if (val < 0 && !allowNegative) return 0.0;
-  if (val > 0 && val < 0.0001) return 0.0;
-  if (val > 100000000) return 0.0;
-  return Number(val.toFixed(2));
-}
-
-function normalizeSensorValue(sensor: Sensor, value: number): number {
-  if (sensor.section === 'wtp') return normalizeWtpReading(value, sensor);
-  if (!Number.isFinite(value)) return 0.0;
-  const allowNegative = sensor.min < 0;
-  const sanitized = sanitizeRtuValue(value, allowNegative);
-  if (sanitized >= sensor.min && sanitized <= sensor.max) return sanitized;
-
-  const isPercentagePosition = sensor.unit === "%" &&
-    (sensor.instrumentType === "lt" || sensor.instrumentType === "fcv");
-  if (isPercentagePosition && sanitized >= sensor.min - 2 && sanitized <= sensor.max + 2) {
-    return Math.min(sensor.max, Math.max(sensor.min, sanitized));
-  }
-
-  return 0.0;
-}
 
 const DEFAULT_TOPICS = {
   INTAKE: "sahpur/intake/plc01/update",
@@ -228,83 +205,6 @@ function getDefaultSetpoints(sensor: Sensor): { high: number | null; low: number
   }
 }
 
-function parsePayload(payload: string): Record<string, string | number>[] {
-  const results: Record<string, string | number>[] = [];
-  try {
-    const parsed = JSON.parse(payload);
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      // Handle equipment_data dictionary extraction
-      if ((parsed as any).equipment_data && typeof (parsed as any).equipment_data === "object" && !Array.isArray((parsed as any).equipment_data)) {
-        Object.entries((parsed as any).equipment_data).forEach(([key, val]) => {
-          const parsedVal = typeof val === "number" ? val : (isNaN(Number(val)) || val === "" || val === null ? val : Number(val));
-          results.push({ [key]: parsedVal as any });
-        });
-        if (results.length > 0) return results;
-      }
-
-      // Handle params.r_data or direct r_data array
-      const rData = (parsed as any).params?.r_data || (parsed as any).r_data;
-      if (Array.isArray(rData)) {
-        rData.forEach((item: any) => {
-          if (item && typeof item === "object") {
-            // PLC/RTU explicitly reports sensor quality in `err`. Never turn a
-            // known bad instrument reading into live or historical data.
-            const keyName = item.name ?? item.tag ?? item.key;
-            const val = item.value ?? item.val;
-            const hasError = item.err !== undefined && String(item.err) !== '0';
-            if (keyName !== undefined && (hasError || val !== undefined)) {
-              results.push({ [String(keyName)]: hasError ? NaN : val });
-            }
-          }
-        });
-        if (results.length > 0) return results;
-      }
-
-      // Handle legacy single TAG / VALUE pair format
-      const keys = Object.keys(parsed);
-      const tagKey = keys.find(k => k.toUpperCase() === "TAG");
-      const valKey = keys.find(k => k.toUpperCase() === "VALUE");
-      if (tagKey && valKey && keys.length <= 3) {
-        results.push({ [String((parsed as any)[tagKey])]: (parsed as any)[valKey] });
-        return results;
-      }
-
-      // Handle direct key-value object map
-      Object.entries(parsed).forEach(([key, value]) => {
-        if (key === "params" || key === "r_data") return;
-        results.push({
-          [key]: typeof value === "object" && value !== null && "value" in value ? (value as any).value : value as any
-        });
-      });
-    } else if (Array.isArray(parsed)) {
-      parsed.forEach((item: any) => {
-        if (item && typeof item === "object") {
-          const keyName = item.name ?? item.tag ?? item.key;
-          const val = item.value ?? item.val;
-          const hasError = item.err !== undefined && String(item.err) !== '0';
-          if (keyName !== undefined && (hasError || val !== undefined)) {
-            results.push({ [String(keyName)]: hasError ? NaN : val });
-          } else {
-            results.push(item);
-          }
-        } else {
-          results.push(item);
-        }
-      });
-    }
-  } catch {
-    const matches = payload.match(/\{[^}]+\}/g);
-    matches?.forEach(match => {
-      try {
-        results.push(JSON.parse(match));
-      } catch {
-        /* ignore */
-      }
-    });
-  }
-  return results;
-}
-
 function topicSetup(cfg: MqttConfig | null) {
   const topics = {
     INTAKE: Deno.env.get("MQTT_TOPIC_INTAKE") || cfg?.intake_topic || DEFAULT_TOPICS.INTAKE,
@@ -412,7 +312,7 @@ async function collectSnapshot(
       const parts = () => parsePayload(raw).flatMap(part => Object.entries(part));
       const combined = mapped.section === 'wtp'
         ? decodeWtpEquipment(raw) ?? normalizeWtpFields(parts())
-        : Object.fromEntries(parts());
+        : mergePacketFields(parts());
       if (Object.keys(combined).length > 0) {
         const message = { topic, payload: combined, timestamp: new Date(), ...mapped };
         messages.push(message);
@@ -441,24 +341,16 @@ function mapReadings(msg: ParsedMessage) {
     const p = msg.payload;
 
     const findVal = (...keys: string[]): number | undefined => {
-      let hasFault = false;
-      for (const k of keys) {
-        const match = Object.hasOwn(p, k) ? k : Object.keys(p).find(pk => pk.toUpperCase() === k.toUpperCase());
-        const raw = match === undefined ? undefined : p[match];
-        if (raw === undefined || raw === '' || raw === null) continue;
-        if (Number.isNaN(raw)) hasFault = true;
-        const value = Number(raw);
-        if (Number.isFinite(value)) return value;
-      }
-      return hasFault ? NaN : undefined;
+      const names = new Set(keys.map(key => key.toUpperCase()));
+      const values = Object.entries(p).filter(([key]) => names.has(key.toUpperCase())).map(([, raw]) => engineeringNumber(raw));
+      if (values.some(value => !Object.is(value, values[0]))) return NaN;
+      return values[0];
     };
     const storeTotalizer = (tagId: string, high?: number, low?: number) => {
-      const fault = Number.isNaN(high) || Number.isNaN(low);
-      const value = high === undefined || low === undefined || fault ? null
-        : sanitizeRtuValue(((65535 * high) + low) / 100);
-      if (value === null && !fault) return;
+      const value = intakeTotalizer(high, low);
+      if (value === undefined) return;
       rows.set(tagId, {
-        tag_id: tagId, section: 'intake', value, quality: fault ? 'fault' : 'good',
+        tag_id: tagId, section: 'intake', value, quality: value === null ? 'fault' : 'good',
         received_at: msg.timestamp.toISOString(), mqtt_topic: msg.topic,
       });
     };
@@ -474,6 +366,7 @@ function mapReadings(msg: ParsedMessage) {
     storeTotalizer('INT-Totalizer-OUT', outH, outL);
   }
 
+  const bySensor = new Map<Sensor, number>();
   for (const [key, raw] of Object.entries(msg.payload)) {
     // Skip raw 16-bit totalizer words so they do not overwrite the combined 32-bit totalizers
     const upperKey = key.toUpperCase();
@@ -489,24 +382,16 @@ function mapReadings(msg: ParsedMessage) {
     }
     const sensor = sensors.find(s => mqttKeyMatches(s.mqttKey, key));
     if (!sensor) continue;
-    if (Number.isNaN(raw) || (msg.section === 'wtp' && raw === WTP_INVALID_FEEDBACK)) {
-      rows.set(sensor.id, {tag_id:sensor.id, section:sensor.section, value:null, quality:'fault',
-        received_at:msg.timestamp.toISOString(), mqtt_topic:msg.topic});
-      continue;
-    }
-    const value = raw === '' || raw === null || typeof raw === 'boolean' ? NaN : Number(raw);
-    // equipment_data values are already in their instrument engineering units.
-    // LOH_FB1/LOH_FB2 are percentages, so preserve the PLC value as published.
-    if (sensor.subsection === 'OHT-2') {
-      // The signed meter's display scale is not a PLC validation limit.
-      const valid = Number.isFinite(value);
-      rows.set(sensor.id, {tag_id:sensor.id, section:sensor.section, value:valid ? value : null,
-        quality:valid ? 'good' : 'fault', received_at:msg.timestamp.toISOString(), mqtt_topic:msg.topic});
-      continue;
-    }
-    const normalized = normalizeSensorValue(sensor, value);
+    const value = engineeringNumber(raw);
+    bySensor.set(sensor, bySensor.has(sensor) && bySensor.get(sensor) !== value ? NaN : value);
+  }
+
+  for (const [sensor, value] of bySensor) {
+    if (rows.has(sensor.id)) continue;
+    const normalized = validateMeasurement(value, sensor);
     rows.set(sensor.id, {tag_id:sensor.id, section:sensor.section, value:normalized,
-      quality:'good', received_at:msg.timestamp.toISOString(), mqtt_topic:msg.topic});
+      quality:normalized === null ? 'fault' : 'good', received_at:msg.timestamp.toISOString(), mqtt_topic:msg.topic});
+    if (normalized === null) continue;
     const pump = PT_TO_PUMP[sensor.id];
     if (pump && !rows.has(pump)) {
       const directKey = SENSORS.find(s => s.id === pump)?.mqttKey;

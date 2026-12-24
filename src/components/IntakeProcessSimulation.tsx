@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { useScada } from '@/contexts/ScadaContext';
 
 /**
@@ -40,16 +40,6 @@ const IntakeProcessSimulation: React.FC = () => {
   const levelPercent = ltTag
     ? Math.min(100, Math.max(0, ((ltVal - ltTag.min) / (ltTag.max - ltTag.min)) * 100))
     : 0;
-
-  const combinedPt = useMemo(() => {
-    if (combinedPtTag && combinedPtTag.status === 'connected' && combinedPtVal > 0) {
-      return combinedPtVal;
-    }
-    if (pump1Running && pump2Running) return (pt1Val + pt2Val) / 2;
-    if (pump1Running) return pt1Val;
-    if (pump2Running) return pt2Val;
-    return combinedPtVal;
-  }, [combinedPtTag, combinedPtVal, pump1Running, pump2Running, pt1Val, pt2Val]);
 
   // ═══ Colors from IntakePump.tsx ═══
   const pBody = 'hsl(220 60% 42%)';
@@ -94,7 +84,7 @@ const IntakeProcessSimulation: React.FC = () => {
   const renderGauge = (
     gcx: number, gcy: number, value: number,
     min: number, max: number, unit: string,
-    label: string, gr: number = gaugeR
+    label: string, gr: number = gaugeR, live = true
   ) => {
     const pct = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
     const nAngle = -135 + (pct / 100) * 270;
@@ -210,7 +200,7 @@ const IntakeProcessSimulation: React.FC = () => {
           fill="hsl(var(--card))" stroke="hsl(var(--border))" strokeWidth="1" />
         <text x={gcx} y={gcy + gr + 31} textAnchor="middle" fill="hsl(var(--foreground))"
           style={{ fontSize: '14px', fontWeight: 800, fontFamily: "ui-monospace, monospace" }}>
-          {value.toFixed(1)} <tspan fontSize="9" fill="hsl(var(--muted-foreground))" fontWeight="600">{unit}</tspan>
+          {live ? value.toFixed(2) : '\u2014'} <tspan fontSize="9" fill="hsl(var(--muted-foreground))" fontWeight="600">{unit}</tspan>
         </text>
       </g>
     );
@@ -514,13 +504,13 @@ const IntakeProcessSimulation: React.FC = () => {
           <circle cx={riser2X} cy={gaugeY + gaugeR + 38} r="5" fill={pDark} />
         </g>
 
-        {renderGauge(gauge1X, gaugeY, pt1Val, 0, 10, 'Bar', 'PT 01', gaugeR)}
-        {renderGauge(gauge2X, gaugeY, pt2Val, 0, 10, 'Bar', 'PT 02', gaugeR)}
+        {renderGauge(gauge1X, gaugeY, pt1Val, 0, 10, 'Bar', 'PT 01', gaugeR, pt1Tag?.status === 'connected')}
+        {renderGauge(gauge2X, gaugeY, pt2Val, 0, 10, 'Bar', 'PT 02', gaugeR, pt2Tag?.status === 'connected')}
 
         <g>
           <line x1={sCx + 80} y1={headerY} x2={sCx + 80} y2={140 + pt03R + 38} stroke={pDark} strokeWidth="5" />
           <circle cx={sCx + 80} cy={headerY} r="5" fill={pDark} stroke={pVDark} strokeWidth="1" />
-          {renderGauge(sCx + 80, 140, combinedPt, 0, 10, 'Bar', 'PT 03', pt03R)}
+          {renderGauge(sCx + 80, 140, combinedPtVal, 0, 10, 'Bar', 'PT 03', pt03R, combinedPtTag?.status === 'connected')}
         </g>
 
         {/* EFM 01 - FLAWLESS ATTACHMENT */}
@@ -542,7 +532,7 @@ const IntakeProcessSimulation: React.FC = () => {
 
               <rect x={efmSensorX - 26} y={hTop + 18} width={52} height={24} rx={2} fill="hsl(var(--secondary))" stroke="hsl(var(--border))" strokeWidth="0.8" />
               <rect x={efmSensorX - 24} y={hTop + 20} width={48} height={20} rx={1} fill="hsl(142 71% 45% / 0.08)" />
-              <text x={efmSensorX} y={hTop + 34} textAnchor="middle" fill="hsl(var(--foreground))" style={{ fontSize: '13px', fontFamily: "ui-monospace, monospace", fontWeight: 800 }}>{flowOutVal.toFixed(2)}</text>
+              <text x={efmSensorX} y={hTop + 34} textAnchor="middle" fill="hsl(var(--foreground))" style={{ fontSize: '13px', fontFamily: "ui-monospace, monospace", fontWeight: 800 }}>{flowOutTag?.status === 'connected' ? flowOutVal.toFixed(2) : '\u2014'}</text>
 
               {/* Neck seamlessly touches the pipe and is dark metallic color */}
               <rect x={efmSensorX - nW / 2} y={hTop + 12 + hH} width={nW} height={headerY - (hTop + 12 + hH)} fill="#64748b" stroke="#475569" strokeWidth="1" />
@@ -553,10 +543,10 @@ const IntakeProcessSimulation: React.FC = () => {
                 <rect x={efmCardX - 70} y={headerY + headerH + 24} width={140} height={46} rx={6} fill="hsl(var(--card))" stroke="hsl(var(--border))" strokeWidth="1" />
                 <text x={efmCardX} y={headerY + headerH + 40} textAnchor="middle" fontSize="12" fontWeight="700" fill="hsl(var(--muted-foreground))">Flow Rate</text>
                 <text x={efmCardX} y={headerY + headerH + 58} textAnchor="middle" fontSize="18" fontWeight="800" fill="hsl(var(--foreground))" fontFamily="ui-monospace, monospace">
-                  {flowOutVal.toFixed(1)}<tspan fontSize="11" fontWeight="500"> m³/h</tspan>
+                  {flowOutTag?.status === 'connected' ? flowOutVal.toFixed(2) : '\u2014'}<tspan fontSize="11" fontWeight="500"> m³/h</tspan>
                 </text>
                 <rect x={efmCardX - 60} y={headerY + headerH + 72} width={120} height={6} rx={3} fill="hsl(var(--secondary))" />
-                <rect x={efmCardX - 60} y={headerY + headerH + 72} width={120 * Math.min(1, flowOutVal / 200)} height={6} rx={3} fill="hsl(var(--primary))" className="transition-all duration-500 ease-out" />
+                <rect x={efmCardX - 60} y={headerY + headerH + 72} width={120 * Math.min(1, flowOutVal / (flowOutTag?.max || 1))} height={6} rx={3} fill="hsl(var(--primary))" className="transition-all duration-500 ease-out" />
               </g>
             </g>
           );
@@ -566,8 +556,10 @@ const IntakeProcessSimulation: React.FC = () => {
         {(() => {
           const tx = 1240, ty = headerY + headerH + 24;
           const safeVal = Math.max(0, Number.isFinite(totalizerOutVal) ? totalizerOutVal : 0);
-          const digits = Math.floor(safeVal).toString().padStart(8, '0').split('');
-          const dec = (safeVal % 1).toFixed(2).substring(2);
+          const [whole, fraction] = safeVal.toFixed(2).split('.');
+          const live = totalizerOutTag?.status === 'connected';
+          const digits = (live ? whole.padStart(8, '0') : '-'.repeat(8)).split('');
+          const dec = live ? fraction : '--';
           const dW = 16, dH = 26, gp = 2.5;
           const totW = 10 * dW + 9 * gp + 4 + 22;
 
@@ -607,20 +599,20 @@ const IntakeProcessSimulation: React.FC = () => {
           <text x="100" y={sTop + 45} textAnchor="middle" fontSize="14" fontWeight="900" fill="hsl(var(--foreground))">EFM IN</text>
           <rect x="61" y={sTop + 55} width="78" height="52" rx="6" fill="hsl(199 89% 48% / 0.9)" stroke="hsl(var(--border))" strokeWidth="1.5" />
           <rect x="72" y={sTop + 68} width="56" height="26" rx="3" fill="hsl(var(--secondary))" stroke="hsl(var(--border))" />
-          <text x="100" y={sTop + 87} textAnchor="middle" fontSize="14" fontWeight="900" fill="hsl(var(--foreground))" fontFamily="ui-monospace, monospace">{flowInVal.toFixed(2)}</text>
+          <text x="100" y={sTop + 87} textAnchor="middle" fontSize="14" fontWeight="900" fill="hsl(var(--foreground))" fontFamily="ui-monospace, monospace">{flowInTag?.status === 'connected' ? flowInVal.toFixed(2) : '\u2014'}</text>
           <rect x="91" y={sTop + 107} width="18" height="27" fill="#64748b" stroke="#475569" />
           <rect x="82" y={sTop + 132} width="36" height="7" rx="2" fill={pDark} />
 
           <rect x="25" y={sTop + 172} width="150" height="48" rx="7" fill="hsl(var(--card))" stroke="hsl(var(--border))" />
           <text x="100" y={sTop + 189} textAnchor="middle" fontSize="10" fontWeight="800" fill="hsl(var(--primary))">INLET FLOW</text>
           <text x="100" y={sTop + 210} textAnchor="middle" fontSize="18" fontWeight="900" fill="hsl(var(--foreground))" fontFamily="ui-monospace, monospace">
-            {flowInVal.toFixed(1)} <tspan fontSize="10" fill="hsl(var(--muted-foreground))">m³/h</tspan>
+            {flowInTag?.status === 'connected' ? flowInVal.toFixed(2) : '\u2014'} <tspan fontSize="10" fill="hsl(var(--muted-foreground))">m³/h</tspan>
           </text>
 
           <rect x="17" y={sTop + 231} width="166" height="58" rx="7" fill="hsl(var(--secondary) / 0.55)" stroke="hsl(var(--border))" />
           <text x="100" y={sTop + 249} textAnchor="middle" fontSize="10" fontWeight="800" fill="hsl(var(--muted-foreground))">INLET TOTALIZER</text>
           <text x="100" y={sTop + 274} textAnchor="middle" fontSize="18" fontWeight="900" fill="hsl(var(--foreground))" fontFamily="ui-monospace, monospace">
-            {totalizerInVal.toFixed(2)} <tspan fontSize="10" fill="hsl(var(--muted-foreground))">m³</tspan>
+            {totalizerInTag?.status === 'connected' ? totalizerInVal.toFixed(2) : '\u2014'} <tspan fontSize="10" fill="hsl(var(--muted-foreground))">m³</tspan>
           </text>
         </g>
 
@@ -680,7 +672,7 @@ const IntakeProcessSimulation: React.FC = () => {
                 );
               })}
               {fillH > 0 && <polygon points={`${lx - 4},${lt + lh - fillH} ${lx - 12},${lt + lh - fillH - 5} ${lx - 12},${lt + lh - fillH + 5}`} fill="hsl(var(--primary))" />}
-              <text x={center} y={lt + lh + 24} textAnchor="middle" fontSize="18" fontWeight="800" fill="hsl(var(--foreground))" fontFamily="ui-monospace, monospace">{ltVal.toFixed(1)}</text>
+              <text x={center} y={lt + lh + 24} textAnchor="middle" fontSize="18" fontWeight="800" fill="hsl(var(--foreground))" fontFamily="ui-monospace, monospace">{ltTag?.status === 'connected' ? ltVal.toFixed(2) : '\u2014'}</text>
               <text x={center} y={lt + lh + 40} textAnchor="middle" fontSize="12" fontWeight="700" fill="hsl(var(--muted-foreground))">{ltTag?.unit ?? '%'}</text>
               <text x={center} y={lt + lh + 58} textAnchor="middle" fontSize="13" fontWeight="800" fill="hsl(var(--muted-foreground))">Sump Level</text>
             </g>

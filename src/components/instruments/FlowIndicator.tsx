@@ -12,6 +12,8 @@ interface FlowIndicatorProps {
  * Blue head with LCD display, flanged pipe body with flow arrow
  */
 const FlowIndicator: React.FC<FlowIndicatorProps> = ({ value, unit, max, direction }) => {
+  const reading = value === null ? '\u2014' : value !== 0 && Math.abs(value) < 0.01
+    ? value.toLocaleString('en-IN', { maximumFractionDigits: 6 }) : value.toFixed(2);
   const isActive = value !== null && Math.abs(value) > 0.01;
   const percentage = useMemo(() => Math.min(100, Math.max(0, (Math.abs(value ?? 0) / max) * 100)), [value, max]);
 
@@ -49,8 +51,8 @@ const FlowIndicator: React.FC<FlowIndicatorProps> = ({ value, unit, max, directi
         {/* Reading on LCD */}
         <text x="50" y="43" textAnchor="middle"
           className="fill-foreground"
-          style={{ fontSize: '9px', fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace", fontWeight: 700 }}>
-          {value?.toFixed(2) ?? '—'}
+          style={{ fontSize: Math.min(9, 52 / reading.length) + 'px', fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace", fontWeight: 700 }}>
+          {reading}
         </text>
 
         {/* Neck/connector */}
