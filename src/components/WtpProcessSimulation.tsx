@@ -208,31 +208,32 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
             <MapReading label="Inlet pH" reading={inletPh} decimals={2} />
             <MapReading label="Inlet turbidity" reading={inletTurbidity} />
           </MapLabel>}
-          <MapLabel x={90} y={468}>Raw Water Inlet</MapLabel>
+          <MapLabel x={90} y={468}>1 · Raw Water Inlet</MapLabel>
           <MapLabel x={241} y={578}>Raw Water Channel</MapLabel>
-          <DeviceLabel x={528} y={615} name="Flash Mixer" state={activity.driveStates.mixer} />
-          <DeviceLabel x={854} y={650} name="Clariflocculator" state={activity.driveStates.clarifier} />
+          <DeviceLabel x={528} y={615} name="2 · Flash Mixer" state={activity.driveStates.mixer} />
+          <DeviceLabel x={854} y={650} name="3 · Clariflocculator" state={activity.driveStates.clarifier} />
 
           {activity.filters.map((filter, index) => (
             <MapLabel key={index} x={1405} y={index === 0 ? 351 : 530} active={filter !== null && filter !== 'idle'}>
-              Filter 0{index + 1}{filter ? ' · ' + filterModeLabel[filter] : ''}
+              4 · Filter 0{index + 1}{filter ? ' · ' + filterModeLabel[filter] : ''}
             </MapLabel>
           ))}
           {(filterFlow.value !== null || filterHead1.value !== null) && <MapLabel x={1405} y={486} kind="readout">
             <MapReading label="Flow" reading={filterFlow} />
             <MapReading label="Loss of head" reading={filterHead1} />
           </MapLabel>}
-          {filterHead2.value !== null && <MapLabel x={1405} y={660} kind="readout">
+          {filterHead2.value !== null && <MapLabel x={1405} y={649} kind="readout">
             <MapReading label="Loss of head" reading={filterHead2} />
           </MapLabel>}
-          <MapLabel x={1603} y={704}>Filter Bypass</MapLabel>
+          <MapLabel x={1106} y={705}>Filter Bypass</MapLabel>
 
           <DeviceLabel x={200} y={753} name={blower.name} state={blower.state} />
           <MapLabel x={720} y={772}>Sludge Recirculation Sump</MapLabel>
           <DeviceLabel x={897} y={767} name={sludge.name} state={sludge.state} />
           <MapLabel x={148} y={839}>Chlorine Feed</MapLabel>
-          <MapLabel x={425} y={918}>Chlorine Contact Chamber</MapLabel>
-          <MapLabel x={910} y={917}>Clear Water Storage Tank</MapLabel>
+          <MapLabel x={474} y={822} kind="readout">Filtered water</MapLabel>
+          <MapLabel x={425} y={918}>5 · Chlorine Contact Chamber</MapLabel>
+          <MapLabel x={910} y={917}>6 · Clear Water Storage Tank</MapLabel>
           {clearWaterLevel.value !== null && <MapLabel x={909} y={824} kind="readout">
             <MapReading label="Level" reading={clearWaterLevel} />
             <LevelTrack value={clearWaterLevel.value} />
@@ -243,12 +244,12 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
           </MapLabel>
 
           <MapLabel x={1368} y={780} kind="readout">
-            <span className="wtp-readout-title">Clear Water Transfer Pumps</span>
+            <span className="wtp-readout-title">7 · Clear Water Transfer Pumps</span>
             <MapReading label="Header pressure" reading={headerPressure} decimals={2} />
           </MapLabel>
           <DeviceLabel x={1294} y={907} name="CWR Pump 01" state={pump1} pressure={pressure1} />
           <DeviceLabel x={1430} y={907} name="CWR Pump 02" state={pump2} pressure={pressure2} />
-          <MapLabel x={1584} y={859} kind="outlet" active={activity.outletFlow === true}>To ESR</MapLabel>
+          <MapLabel x={1589} y={859} kind="outlet" active={activity.outletFlow === true}>8 · ESR</MapLabel>
         </div>
       </div>
       <aside className="wtp-process-measurements" aria-label="Water measurements and valve feedback">
