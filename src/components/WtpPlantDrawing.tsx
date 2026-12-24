@@ -14,6 +14,11 @@ type PlantProps = {
 };
 
 const palette = {
+  raw: ['#594229','#986632','#d2a55e','#ffebbf'],
+  mixed: ['#595033','#a38d48','#c5b66b','#fff6d7'],
+  settled: ['#145958','#208786','#52ccba','#ddfff4'],
+  filtered: ['#13547c','#118eb1','#48def1','#efffff'],
+  wash: ['#373f74','#5567b0','#889cf1','#ecf1ff'],
   water: ['#093e62', '#167ead', '#36cfed', '#dbffff'],
   sludge: ['#603315', '#934d21', '#c58b50', '#eed3ae'],
   alum: ['#824517', '#cf5709', '#ff922e', '#ffe2a1'],
@@ -27,9 +32,8 @@ function Pipe({ d, route, fluid = 'water', active, rate, width = 16, flowPath = 
 }) {
   const [edge, shadow, body, gloss] = palette[fluid];
   const period = rate && rate > 0 ? `${Math.max(0.62, 2.35 / (1 + rate / 72))}s` : undefined;
-  const tracerPeriod = rate && rate > 0 ? Math.max(2.2, 5.7 / (1 + rate / 65)) : 4.8;
   return (
-    <g className="wtp-pipe" data-route={route} fill="none" strokeLinejoin="round" strokeLinecap="round">
+    <g className="wtp-pipe" data-route={route} data-fluid={fluid} data-flowing={!!active} fill="none" strokeLinejoin="round" strokeLinecap="round">
       <path d={d} stroke="var(--wtp-pipe-shadow)" strokeWidth={width + 2} transform="translate(2 4)" />
       <path d={d} stroke={edge} strokeWidth={width} />
       <path d={d} stroke={shadow} strokeWidth={width * .85} />
@@ -38,16 +42,10 @@ function Pipe({ d, route, fluid = 'water', active, rate, width = 16, flowPath = 
       <path d={d} stroke={gloss} strokeWidth={width * .15} transform="translate(-1.8 -2)" />
       {active && <g className="wtp-pipe-motion" data-fluid={fluid} style={{
         '--wtp-flow-period': period,
-        '--wtp-tracer-period': `${tracerPeriod}s`,
       } as CSSProperties}>
         <path className="wtp-flow-glass" d={flowPath} strokeWidth={width * .42}/>
         <path className="wtp-flow-streak" d={flowPath} strokeWidth={Math.min(4, width * .28)}/>
-        {[0, 1, 2].map(index => <g key={index} className="wtp-flow-tracer" style={{
-          offsetPath: `path("${flowPath}")`,
-          animationDelay: `-${index * tracerPeriod / 3}s`,
-        }}>
-          <path d="M-4 -3L1 0L-4 3M1 -3L6 0L1 3" strokeWidth="1.7"/>
-        </g>)}
+        <path className="wtp-flow-beads" d={flowPath} strokeWidth={width * .28}/>
       </g>}
     </g>
   );
@@ -64,9 +62,10 @@ function Flange({ x, y, vertical = false, size = 1 }: { x: number; y: number; ve
   </g>;
 }
 
-const clarifierOutlet = 'M1040 468H1090Q1110 468 1110 488V669Q1110 688 1130 688H1150';
-const dischargePath = 'M1140 866H1246V827Q1246 807 1266 807H1474Q1496 807 1496 829V859H1550';
-const backwashHeader = 'M1160 239H1174Q1195 239 1195 217V209Q1195 191 1215 191H1628Q1649 191 1649 212';
+const clarifierOutlet = 'M1040 468H1090Q1110 468 1110 488V538Q1110 558 1130 558H1150';
+const dischargePath = 'M1315 815H1480Q1500 815 1500 835V844Q1500 859 1515 859H1560';
+const airService = 'M225 666V641H551Q568 641 568 657Q568 670 584 670H1070Q1086 670 1086 654V620H1217V455H1255M1217 620H1255';
+const filteredReturn = 'M1615 633V661Q1615 680 1596 680H1210Q1190 680 1190 700V775Q1190 795 1170 795H286Q264 795 264 817V864Q264 877 277 877H310';
 const dosePorts = [186,309,434,561,689,814];
 
 function PressureGauge({ x, caption, value }: { x: number; caption: string; value: number | null }) {
@@ -91,6 +90,11 @@ export default memo(function WtpPlantDrawing(props: PlantProps) {
   const filterFeeds = filters.map((phase, index) => (phase === 'filter' || phase === 'rinse') &&
     valves.filterInlet[index] !== false && (rates.filterBed[index] ?? 0) > 0);
   const filterFeedRate = filterFeeds.reduce((rate, moving, index) => moving ? rate + (rates.filterBed[index] ?? 0) : rate, 0);
+  // Only filtration (never a rinse) supplies the contact chamber.
+  const filterOutlets = filterFeeds.map((on,i) => on && filters[i] === 'filter' && valves.filterOutlet[i] !== false);
+  const filtering = filterOutlets.some(Boolean);
+  const rawMoving = activity.inletFlow ?? filtering;
+  const throughContact = activity.contactFlow ?? filtering;
   const id = useId();
   return (
     <svg className="wtp-plant-svg" viewBox="0 0 1672 941" role="img" aria-label="Shahpur water treatment process. Instrument readings are shown on each monitored stage.">
@@ -118,49 +122,64 @@ export default memo(function WtpPlantDrawing(props: PlantProps) {
         [849,622,226,28],[1408,487,171,14],[1408,657,171,14],[197,756,165,14],[730,784,126,12],
         [911,928,245,14],[425,925,152,12],[1365,927,156,12]].map(([cx,cy,rx,ry])=>
         <ellipse key={cx+'-'+cy} cx={cx+8} cy={cy+3} rx={rx} ry={ry} fill={`url(#${id}-shadow)`}/>)}
-      <Pipe route="raw-inlet" d="M-12 522H98" active={activity.inletFlow} rate={rates.inlet}/>
-      <Pipe route="inlet-to-mixer" d="M386 518H480" active={activity.inletFlow} rate={rates.inlet}/>
-      <Pipe route="mixer-to-clarifier" d="M570 518H644" active={activity.inletFlow} rate={rates.inlet}/>
-      <Pipe route="clarifier-outlet" d={clarifierOutlet}/>
-      <Pipe route="filter-feed-header" d="M1150 688V558" active={filterFeedRate > 0} rate={filterFeedRate}/>
-      <Pipe route="filter-1-feed" d="M1150 558V410Q1150 390 1170 390H1260" active={filterFeeds[0]} rate={rates.filterBed[0]}/>
-      <Pipe route="filter-2-feed" d="M1150 558H1260" active={filterFeeds[1]} rate={rates.filterBed[1]}/>
-      <Pipe route="bypass" d="M1150 688H1581" active={activity.bypassFlow && valves.bypass !== false} rate={rates.bypass}/>
-      <Pipe d={backwashHeader + 'V646'} flowPath="M1160 239H1174Q1195 239 1195 217V209Q1195 191 1215 191H1243"
-        route="backwash-header" active={activity.backwashTankOutflow} rate={rates.backwashTankOutflow}/>
-      <Pipe d="M1357 191V304M1502 191V304M1286 379V324Q1286 304 1306 304H1512Q1534 304 1534 324V379"/>
-      <Pipe d="M1286 550V507Q1286 490 1305 490H1504Q1524 490 1524 508V550"/>
-      <Pipe d="M1550 390H1611Q1631 390 1631 410V643M1550 558H1631M1199 688V866"/>
-      <Pipe route="sludge-withdrawal" d="M684 570V637Q684 655 665 655H446Q424 655 424 678V733H595Q609 733 609 718V699Q609 683 626 683H686V746"
+      <Pipe route="raw-inlet" d="M-12 522H98" fluid="raw" active={rawMoving} rate={rates.inlet ?? filterFeedRate}/>
+      <Pipe route="inlet-to-mixer" d="M386 518H480" fluid="raw" active={rawMoving} rate={rates.inlet ?? filterFeedRate}/>
+      <Pipe route="mixer-to-clarifier" d="M570 518H644" fluid="mixed" active={rawMoving} rate={rates.inlet ?? filterFeedRate}/>
+      <Pipe route="clarifier-outlet" fluid="settled" d={clarifierOutlet} active={filtering} rate={filterFeedRate}/>
+      <Pipe route="filter-1-feed" fluid="settled" d="M1150 558V410Q1150 390 1170 390H1260" active={filterFeeds[0]} rate={rates.filterBed[0]}/>
+      <Pipe route="filter-2-feed" fluid="settled" d="M1150 558H1260" active={filterFeeds[1]} rate={rates.filterBed[1]}/>
+      <Pipe route="backwash-header" fluid="wash" d="M1160 239H1182Q1195 239 1195 226H1495" width={12}/>
+      {[1305,1454].map(x => <Pipe key={x} fluid="wash" width={12}
+        d={`M${x} 157V146M${x+41} 226V198H${x+14}`} />)}
+      <Pipe route="wash-distribution" fluid="wash" width={12} d="M1305 146H1566Q1584 146 1584 161V474Q1584 490 1568 490H1516V534M1584 304H1516V363"
+        active={activity.backwashTankOutflow} rate={rates.backwashTankOutflow}/>
+      <Pipe route="bypass" d="M1150 558V663Q1150 680 1167 680H1210" fluid="settled" width={10}
+        active={activity.bypassFlow && valves.bypass !== false} rate={rates.bypass}/>
+      <Pipe route="filter-1-underdrain" fluid="filtered" d="M1543 462H1597Q1615 462 1615 480V633" active={filterOutlets[0]} rate={rates.filterBed[0]}/>
+      <Pipe route="filter-2-underdrain" fluid="filtered" d="M1543 633H1615" active={filterOutlets[1]} rate={rates.filterBed[1]}/>
+      <Pipe route="contact-inlet" fluid="filtered" d={filteredReturn} active={throughContact} rate={rates.contact ?? filterFeedRate}/>
+      {/* Air service is separate from the water route. No inferred filter selection. */}
+      <g fill="none" strokeLinejoin="round" data-route="filter-air">
+        <path d={airService}
+          stroke="var(--wtp-floor-light)" strokeWidth="10"/>
+        <path d={airService}
+          stroke="#62788d" strokeWidth="6"/>
+        <path d={airService}
+          stroke="#ebf7ff" strokeWidth="2.5" strokeDasharray="7 5"/>
+        {activity.fieldDrives.some(d => d.name === 'Air blower' && d.state === 'Run') &&
+          <path d="M225 666V641H551" className="wtp-air-pulses" stroke="#0b4660" strokeWidth="4" strokeDasharray="4 16"/>}
+      </g>
+      <Pipe route="sludge-withdrawal" d="M684 570V636Q684 655 665 655H446Q424 655 424 678V714Q424 733 443 733H625"
         fluid="sludge" width={12}/>
-      <Pipe route="sludge-recirculation" d="M751 746V683H890Q911 683 911 702V722H947"
+      <Pipe route="sludge-recirculation" d="M814 730H921V701Q921 685 938 685H964Q981 685 981 658V564"
         fluid="sludge" width={10} active={activity.sludgeFlow && valves.sludge !== false} rate={rates.sludge}/>
-      <Pipe route="chlorine-feed" d="M198 797H232Q242 797 242 808V831Q242 839 252 839H339"
+      <Pipe route="chlorine-feed" d="M198 797H232Q242 797 242 808V831Q242 839 252 839H339V853"
         fluid="lime" width={6} active={activity.chlorineFeeding} rate={rates.chlorine}/>
-      <Pipe route="contact-inlet" d="M209 901V891Q209 877 227 877H310" active={activity.contactFlow} rate={rates.contact}/>
-      <Pipe route="contact-to-clearwell" d="M550 875H687" active={activity.clearInflow} rate={rates.clearInflow}/>
-      <Pipe route="treated-water-outlet" d={dischargePath} flowPath="M1450 807H1474Q1496 807 1496 829V859H1550"
-        active={activity.outletFlow} rate={rates.outlet}/>
-      {[1314, 1450].map((x, index) => <Pipe key={x} route={`transfer-pump-${index + 1}`}
-        d={`M${x} 857V807`}/>)}
+      <Pipe route="contact-to-clearwell" d="M550 875H687" active={activity.clearInflow ?? throughContact} rate={rates.clearInflow ?? filterFeedRate}/>
+      <Pipe route="cwr-suction" d="M1140 866H1200Q1218 866 1218 884V890H1486" active={activity.outletFlow} rate={rates.outlet}/>
+      {[1315,1451].map((x, index) => <g key={x}>
+        <Pipe route={`transfer-pump-${index+1}-inlet`} d={`M${x+35} 890V874H${x}`} width={12} active={activity.pumpStates[index] === 'Run' && activity.outletFlow}/>
+        <Pipe route={`transfer-pump-${index+1}`} d={`M${x} 848V815`} active={activity.pumpStates[index] === 'Run' && activity.outletFlow}/>
+      </g>)}
+      <Pipe route="treated-water-outlet" d={dischargePath} active={activity.outletFlow} rate={rates.outlet}/>
       <path d="M1548 844H1615L1633 860L1615 876H1548L1555 860Z" fill="var(--wtp-panel)" stroke="var(--wtp-actuator)" strokeWidth="3"/>
-      <path d="M1574 638L1585 631H1650L1664 640V739H1574Z" fill="var(--wtp-bypass)" stroke="#797e78" strokeWidth="2"/>
-      <path d="M1584 636H1653L1644 644H1580Z" fill="var(--wtp-steel-edge)"/>
-      {activity.bypassFlow && valves.bypass !== false && <g data-equipment="Bypass drain chamber">
-        <path d="M1584 651H1653V730H1584Z" fill="#1286a0" opacity=".88"/>
-        <path className="wtp-bypass-current" d="M1585 655q8-5 17 0t17 0t17 0t17 0" fill="none"
-          stroke="#c4f4f9" strokeWidth="2.5" strokeDasharray="11 6"/>
-      </g>}
-      {[[74,522],[441,518],[621,518],[1063,468],[1176,239],[1567,688],[1156,866],[1530,859],[656,875],[274,877]]
-        .map(([x,y])=><Flange x={x} y={y} key={x}/>)}
-      {[[1110,621],[1150,653],[1199,844],[1649,620],[1631,607],[1357,274],[1502,274],[1246,843],[1496,844]]
+      {[[74,522],[457,518],[621,518],[1063,468],[1176,239],[1160,866],[1530,859],[656,875],[279,877],[1240,390],[1240,558],[1568,462],[1568,633],[1218,680]]
+        .map(([x,y])=><Flange x={x} y={y} key={x+'-'+y}/>)}
+      {[[1110,526],[1150,422],[1190,748],[1615,522],[1584,258],[1315,833],[1451,833]]
         .map(([x,y])=><Flange x={x} y={y} vertical key={x}/>)}
-      <WtpVessels activity={activity} clearLevel={clearLevel}/>
+      {[[37,522],[424,518],[598,518],[1085,468],[1110,498,90],[1150,476,-90],[1196,390],[1196,558],
+        [1615,575,90],[1520,680,180],[1330,680,180],[1190,719,90],[1102,795,180],[782,795,180],[490,795,180],
+        [264,840,90],[607,875],[1190,866],[1390,815],[1515,859]].map(([x,y,angle=0])=>
+          <g key={x+'-'+y} transform={`translate(${x} ${y}) rotate(${angle})`} strokeLinejoin="round" strokeLinecap="round" fill="none">
+            <path d="M-8 -5L-2 0L-8 5M1 -5L7 0L1 5" stroke="#163347" strokeWidth="5"/>
+            <path d="M-8 -5L-2 0L-8 5M1 -5L7 0L1 5" stroke="white" strokeWidth="2.7"/>
+          </g>)}
+      <WtpVessels filtering={filtering} activity={activity} clearLevel={clearLevel}/>
       <WtpMachinery activity={activity} backwashLevel={backwashLevel}/>
       {dosePorts.map((x,i) => {
         const elbow = [423,423,447,447,463,463][i];
         const y = 325 + Math.floor(i/2)*8;
-        return <Pipe key={x} d={`M${x} 288V${y-13}Q${x} ${y} ${x < elbow ? x+13 : x-13} ${y}H${elbow}V${459-i}H491`}
+        return <Pipe key={x} d={`M${x} 260V${y-13}Q${x} ${y} ${x < elbow ? x+13 : x-13} ${y}H${elbow}V${459-i}H491`}
           route={`dosing-${i + 1}`} active={(rates.dosing[i] ?? 0) > 0} rate={rates.dosing[i]}
           fluid={i<2?'alum':i<4?'lime':'polymer'} width={8}/>;
       })}

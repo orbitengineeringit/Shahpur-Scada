@@ -1,3 +1,4 @@
+import { SurfaceWave } from './WtpVessels';
 import { memo, useId, type CSSProperties } from 'react';
 import type { WtpProcessActivity, WtpPumpState, WtpValveFeedback } from '@/lib/wtpProcessActivity';
 import './WtpMachinery.css';
@@ -102,8 +103,8 @@ function Pump({ x, y, scale = 1, state, name, rpm, air = false }: {
       <circle r="2.4" fill="#e0eaf0" />
       {active && <circle r="9.2" fill="none" stroke="#61ead9" strokeWidth="1.05" opacity=".77"/>}
     </g>
-    <circle cx="-25" cy="-12" r="3.5"
-      fill={state === 'Trip' ? '#ef524c' : state === 'Run' ? '#27c582' : '#84949c'}
+    <circle cx="-25" cy="-12" r="5.7"
+      fill={state === 'Trip' ? '#ffae00' : state === 'Run' ? '#22ff85' : state === 'Off' ? '#ff404d' : '#84949c'}
       stroke="#273e4b" />
   </g>;
 }
@@ -191,8 +192,7 @@ function BackwashTank({ level, draining }: { level: number | null; draining?: bo
       <g clipPath={`url(#${windowClip})`}>
         <g className="wtp-liquid-level" style={{ transform: `translateY(${height ? 251 - height : 255}px)` }}>
           <rect x="1023" width="108" height="137" fill="url(#wtp-mach-water)" />
-          <path d="M1023 0q13 -2 27 0t27 0t27 0t27 0" fill="none" stroke="#b7fef8" strokeWidth="2.5"/>
-          <path d="M1027 4h100" stroke="#d7f8f6" strokeWidth="1.6" opacity=".42"/>
+          {height > 4 && <g transform="translate(1023 0)"><SurfaceWave width={108}/></g>}
         </g>
       </g>
       {draining && height > 1 && <>

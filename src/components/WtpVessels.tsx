@@ -45,6 +45,9 @@ function Materials({ id }: { id: string }) {
     <linearGradient id={id + 'steel'}><stop stopColor="var(--wv-steel-edge)"/><stop offset=".14" stopColor="var(--wv-steel-mid)"/><stop offset=".34" stopColor="var(--wv-steel-light)"/><stop offset=".56" stopColor="#9aaab0"/><stop offset=".84" stopColor="#697a82"/><stop offset="1" stopColor="#dbe3e3"/></linearGradient>
     <linearGradient id={id + 'concrete'} x2=".35" y2="1"><stop stopColor="var(--wv-cement-top)"/><stop offset=".43" stopColor="var(--wv-cement-mid)"/><stop offset="1" stopColor="var(--wv-cement-shadow)"/></linearGradient>
     <linearGradient id={id + 'liquid'} x2="0" y2="1"><stop stopColor="var(--wv-water-light)"/><stop offset=".13" stopColor="var(--wv-water-mid)"/><stop offset=".78" stopColor="var(--wv-water-deep)"/><stop offset="1" stopColor="var(--wv-water-bottom)"/></linearGradient>
+    <linearGradient id={id + 'raw'} x2=".08" y2="1"><stop stopColor="#d7b477"/><stop offset=".45" stopColor="#ad8346"/><stop offset="1" stopColor="#664925"/></linearGradient>
+    <linearGradient id={id + 'mixed'} x2=".1" y2="1"><stop stopColor="#c6be80"/><stop offset=".5" stopColor="#999758"/><stop offset="1" stopColor="#626236"/></linearGradient>
+    <linearGradient id={id + 'clean'} x2=".04" y2="1"><stop stopColor="#73ebfa"/><stop offset=".44" stopColor="#1fadd5"/><stop offset="1" stopColor="#096699"/></linearGradient>
     <linearGradient id={id + 'surface'} x2=".8" y2="1"><stop stopColor="var(--wv-water-bottom)"/><stop offset=".5" stopColor="var(--wv-water-mid)"/><stop offset="1" stopColor="var(--wv-water-light)"/></linearGradient>
     <linearGradient id={id + 'blue'}><stop stopColor="#093561"/><stop offset=".27" stopColor="#067dc9"/><stop offset=".5" stopColor="#159fe1"/><stop offset=".8" stopColor="#08508e"/><stop offset="1" stopColor="#042b56"/></linearGradient>
     <linearGradient id={id + 'glass'}><stop stopColor="#ebffff" stopOpacity=".42"/><stop offset=".15" stopColor="#dcffff" stopOpacity=".05"/><stop offset=".75" stopColor="#dcffff" stopOpacity=".03"/><stop offset="1" stopColor="#1c6779" stopOpacity=".32"/></linearGradient>
@@ -97,12 +100,22 @@ function Drive({ x, y, id, state, active }: { x: number; y: number; id: string; 
   </g>;
 }
 
+export function SurfaceWave({ width, tint = '#71e4f5' }: { width: number; tint?: string }) {
+  const wave = 'M-96 0' + 'q12 -5 24 0t24 0'.repeat(Math.ceil(width / 48) + 5);
+  return <g className="wtp-wave">
+    <path className="wtp-wave-rear" d={wave} fill="none" stroke={tint} strokeWidth="4" opacity=".7"/>
+    <path className="wtp-wave-front" d={wave} fill="none" stroke="#efffff" strokeWidth="2.1"/>
+    <path className="wtp-wave-rear" d={wave} transform="translate(0 5)" fill="none" stroke="white" strokeDasharray="9 13" opacity=".55"/>
+  </g>;
+}
+
 function Basin({ x, y, width, height, id, name, level = null, showDesignSection = false, baffles = 0, sludge = false,
   inflow = false, outflow = false, rate = null, inletHeight = 24, outletHeight = 40 }: {
   x: number; y: number; width: number; height: number; id: string; level?: number | null;
   name: string; baffles?: number; sludge?: boolean; inflow?: boolean; outflow?: boolean;
   inletHeight?: number; outletHeight?: number; rate?: number | null; showDesignSection?: boolean;
 }) {
+  const raw = name === 'Raw water channel';
   const innerWidth = width - 37;
   const innerHeight = height - 37;
   const fillHeight = level === null ? (showDesignSection ? innerHeight * .85 : 0)
@@ -130,15 +143,15 @@ function Basin({ x, y, width, height, id, name, level = null, showDesignSection 
       <rect width={innerWidth} height={innerHeight} fill={level === null ? `url(#${id}unknown)` : 'var(--wv-basin-interior)'}/>
       {(level !== null || fillHeight > 0) && <g className="wtp-liquid-level"
         style={{ transform: `translateY(${fillHeight ? surfaceY : innerHeight + 3}px)` }}>
-        <rect width={innerWidth} height={innerHeight} fill={sludge ? '#88643e' : `url(#${id}liquid)`}/>
+        <rect width={innerWidth} height={innerHeight} fill={sludge ? '#88643e' : `url(#${id}${raw ? 'raw' : 'clean'})`}/>
         <path d={`M0 0h${innerWidth}v7q-${innerWidth / 2} 4 -${innerWidth} 0z`}
-          fill={sludge ? '#a68355' : `url(#${id}surface)`}/>
+          fill={sludge ? '#a68355' : raw ? '#e2c184' : '#6cdbed'}/>
         <rect width={innerWidth} height={innerHeight} fill={`url(#${id}vignette)`}/>
-        {!sludge && <path d={`M1 1.5H${innerWidth - 1}`} stroke="#baf6ef" strokeOpacity=".68" strokeWidth="2"/>}
+        {fillHeight > 4 && <SurfaceWave width={innerWidth} tint={sludge || raw ? "#ffd787" : undefined}/>}
       </g>}
       {fillHeight > 0 && <g>
         {!sludge && <svg y={surfaceY} width={innerWidth} height={fillHeight} overflow="hidden">
-          <rect x="-67" width={innerWidth+134} height={Math.min(17,fillHeight)} fill={`url(#${id}caustics)`} opacity=".58" className={active ? 'wtpv-caustics' : undefined}/>
+          <rect x="-67" width={innerWidth+134} height={Math.min(17,fillHeight)} fill={`url(#${id}caustics)`} opacity=".58" className="wtpv-caustics"/>
           <rect width={innerWidth} height={Math.min(3,fillHeight)} fill={`url(#${id}meniscus)`}/>
           {active && fillHeight > 8 && <WaterBubbles width={innerWidth} depth={fillHeight}/>}
         </svg>}
@@ -202,8 +215,9 @@ function Mixer({ id, state, rpm, inletFlow }: {
   return <g data-vessel="Flash mixer" data-state={state} data-active={active} style={vesselMotion(null, rpm)}>
     <path d="M476 452Q524 434 577 452V586Q571 604 526 604Q479 602 476 585Z" fill={`url(#${id}steel)`} stroke="#536772" strokeWidth="2"/>
     <path d="M481 458Q525 470 571 458V575Q526 592 481 575Z" fill="#69878c"/>
-    <path d="M481 495Q525 480 571 495V575Q525 589 481 575Z" fill={`url(#${id}liquid)`}/>
-    <ellipse cx="526" cy="496" rx="45" ry="7" fill={`url(#${id}surface)`} stroke="#8edcde"/>
+    <path d="M481 495Q525 480 571 495V575Q525 589 481 575Z" fill={`url(#${id}mixed)`}/>
+    <ellipse cx="526" cy="496" rx="45" ry="7" fill="#d0c684" stroke="#eee3ab"/>
+    <svg x="482" y="489" width="88" height="14" overflow="hidden"><g transform="translate(0 7)"><SurfaceWave width={88} tint="#fff0ac"/></g></svg>
     {active && <g transform="translate(526 496) scale(1 .19)" data-process="mixer-surface-vortex">
       <g className="wtpv-vortex">
         <path d="M-39 0A39 39 0 0 1 20 -33M38 -5A38 38 0 0 1 -14 35M-24 10A26 26 0 0 1 20 -17"
@@ -335,8 +349,9 @@ function Filter({ y, id, number, mode, flow, washFlow }: {
       <rect width="139" height="98" fill="#627979"/>
       <rect y="7" width="139" height="91" fill={`url(#${id}liquid)`}/>
       <svg y="7" width="139" height={sandTop - 7} overflow="hidden">
+        <g transform="translate(0 4)"><SurfaceWave width={139}/></g>
         <rect x="-67" width="273" height="12" fill={`url(#${id}caustics)`} opacity=".6"
-          className={active ? 'wtpv-caustics' : undefined}/>
+          className="wtpv-caustics"/>
       </svg>
       <path className={active ? 'wtpv-filter-flow' : undefined} d="M1 12q13 -4 27 0t28 0t28 0t28 0t26 0"
         fill="none" stroke="#cafffc" strokeDasharray="14 5"/>
@@ -379,14 +394,15 @@ function Filter({ y, id, number, mode, flow, washFlow }: {
   </g>;
 }
 
-export default memo(function WtpVessels({ activity, clearLevel }: {
+export default memo(function WtpVessels({ activity, clearLevel, filtering }: {
+  filtering: boolean;
   activity: WtpProcessActivity; clearLevel: number | null;
 }) {
   const { driveStates, rates, rpm } = activity;
-  const inletFlow = activity.inletFlow === true;
+  const inletFlow = activity.inletFlow ?? filtering;
   const sludgeFlow = activity.sludgeFlow === true && activity.valves.sludge !== false;
-  const contactFlow = activity.contactFlow === true;
-  const clearInflow = activity.clearInflow === true;
+  const contactFlow = activity.contactFlow ?? filtering;
+  const clearInflow = activity.clearInflow ?? contactFlow;
   const clearOutflow = activity.outletFlow === true;
   const id = useId() + '-v-';
   return <g aria-hidden="true" className="wtpv-materials">

@@ -526,18 +526,16 @@
 .wtp-pipe-motion { color: #e7ffff; }
 .wtp-pipe-motion:is([data-fluid="sludge"], [data-fluid="alum"], [data-fluid="lime"]) { color: #fff2ba; }
 .wtp-pipe-motion[data-fluid="polymer"] { color: #ecffcb; }
-.wtp-flow-glass { stroke: currentColor; opacity: .29; }
-.wtp-flow-streak { stroke: currentColor; stroke-dasharray: 16 44; opacity: .55; }
-.wtp-flow-tracer { display: none; stroke: currentColor; offset-anchor: center; }
+.wtp-flow-glass { stroke: currentColor; opacity: .4; }
+.wtp-flow-streak { stroke: currentColor; stroke-dasharray: 16 6 4 34; opacity: .93; }
 
 @media (prefers-reduced-motion: no-preference) {
   .wtp-motion-toggle { display: inline-flex; }
-  .wtp-flow-streak {
+  .wtp-air-pulses { animation: wtp-pipe-motion 1.2s linear infinite; }
+  .wtp-flow-beads, .wtp-flow-streak {
     animation: wtp-pipe-motion var(--wtp-flow-period, 1.36s) linear infinite;
   }
-  @supports (offset-path: path("M0 0H1")) {
-    .wtp-flow-tracer { display: block; animation: wtp-flow-travel var(--wtp-tracer-period) linear infinite; }
-  }
+
   .wtp-bypass-current {
     animation: wtp-pipe-motion 1.6s linear infinite;
   }
@@ -558,11 +556,7 @@
   to { stroke-dashoffset: -60; }
 }
 
-@keyframes wtp-flow-travel {
-  0% { offset-distance: 0%; opacity: 0; }
-  9%, 89% { opacity: 1; }
-  100% { offset-distance: 100%; opacity: 0; }
-}
+
 
 /* Let the rail size its rows before fitting the landscape diagram into the remaining height. */
 @media (min-width: 960px) and (min-aspect-ratio: 7/5) and (min-height: 560px) {
@@ -658,3 +652,29 @@
   .wtp-cwr-valves .wtp-valve-drawing { width: 2.6em; }
   .wtp-cwr-valves .wtp-valve-indicator { padding-block: .22em; }
 }
+
+/* Status stays readable without motion or colour perception. */
+.wtp-device-status[data-tone] {
+  display: inline-flex; align-items: center; justify-content: center; gap: .32em;
+  font-weight: 850; line-height: 1.1; letter-spacing: .03em;
+}
+.wtp-device-status[data-tone]::before {
+  content: ""; width: .68em; height: .68em; border-radius: 50%;
+  background: currentColor; box-shadow: 0 0 .34em currentColor;
+}
+.wtp-device-status[data-tone="neutral"] { color: #bb2233; }
+.dark .wtp-device-status[data-tone="neutral"] { color: #ff8990; }
+.wtp-device-status[data-tone="running"] { color: #007b49; }
+.dark .wtp-device-status[data-tone="running"] { color: #55f9aa; }
+.wtp-flow-beads { stroke: #134762; opacity: .76; stroke-dasharray: 2 58; }
+.wtp-process .wtp-outlet-readings dd { overflow-wrap: anywhere; }
+.wtp-process .wtp-outlet-readings small { font-size: .66em; }
+.wtp-pipe-motion[data-fluid="raw"], .wtp-pipe-motion[data-fluid="mixed"] { color: #fff1b8; }
+@media (prefers-reduced-motion: no-preference) {
+  .wtp-wave-front { animation: wtp-ripple 2.45s linear infinite; }
+  .wtp-wave-rear { animation: wtp-ripple 3.6s linear infinite reverse; }
+  .wtp-device-status[data-tone="running"]::before { animation: wtp-lamp 1.7s ease-in-out infinite; }
+}
+@keyframes wtp-ripple { to { translate: 48px 0; } }
+@keyframes wtp-lamp { 50% { opacity: .65; transform: scale(.84); } }
+.wtp-process[data-paused="true"] .wtp-device-status::before { animation-play-state: paused; }
