@@ -121,7 +121,7 @@ export function WtpValveStatus({ valve }: { valve: WtpValveFeedback }) {
 
 // Schematic positions only. They never select a valve for the flow or alarm logic.
 const valveLocations = [
-  [1315, 825, 'left'], [1451, 825, 'right'],
+  [1315, 825, 'left'], [1451, 825, 'left'],
   [1197, 390, 'above'], [1197, 558, 'above'],
   [1305, 102, 'left'], [1454, 102, 'left'], [1560, 306, 'above'],
 ] as const;
@@ -213,7 +213,7 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
           {activity.driveStates.backwashPumps.map((state, index) =>
             <DeviceLabel key={index} x={index === 0 ? 1275 : 1424} y={266} name={`Backwash pump ${index + 1}`} state={state} />)}
 
-          {(inletPh.value !== null || inletTurbidity.value !== null) && <MapLabel x={312} y={393} kind="readout">
+          {(inletPh.value !== null || inletTurbidity.value !== null) && <MapLabel x={312} y={387} kind="readout">
             <MapReading label="Inlet pH" reading={inletPh} decimals={2} />
             <MapReading label="Inlet turbidity" reading={inletTurbidity} />
           </MapLabel>}
@@ -227,7 +227,7 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
               4 · Filter 0{index + 1}{filter ? ' · ' + filterModeLabel[filter] : ''}
             </MapLabel>
           ))}
-          {(filterFlow.value !== null || filterHead1.value !== null) && <MapLabel x={1405} y={486} kind="readout">
+          {(filterFlow.value !== null || filterHead1.value !== null) && <MapLabel x={1405} y={471} kind="readout">
             <MapReading label="Flow" reading={filterFlow} />
             <MapReading label="Loss of head" reading={filterHead1} />
           </MapLabel>}
