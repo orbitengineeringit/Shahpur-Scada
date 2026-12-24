@@ -1,3 +1,4 @@
+import OrbitCredit from '@/components/OrbitCredit';
 import React, { useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -263,12 +264,7 @@ const LoginPage = () => {
 
           {/* Card Footer */}
           <div className="text-center mt-4.5 sm:mt-5 space-y-0.5">
-            <p className="text-[10px] text-[#475569]">
-              Powered by{' '}
-              <span className="font-bold text-[#0f172a]">
-                Orbit Engineering Solutions
-              </span>
-            </p>
+            <OrbitCredit login />
             <p className="text-[9.5px] text-[#64748b]">
               For a Smarter and Sustainable Water Future
             </p>
