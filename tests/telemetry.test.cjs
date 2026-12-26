@@ -383,6 +383,14 @@ test('Recycle pumps and blower require a matching RUN/TRIP pair in process, card
     }
     const run = wtpReading(motor.runTag, 1, packet);
     const trip = wtpReading(motor.tripTag, 0, packet);
+    const loneTrip = { ...sample, tag_id: motor.tripTag, value: 1 };
+    const missingRun = { ...sample, tag_id: motor.runTag, value: null };
+    for (const rows of [[loneTrip], [missingRun, loneTrip]]) {
+      const statuses = wtpHistory.resolveHistoryDriveStatuses(rows);
+      assert.equal(statuses.get(loneTrip), 'TRIP');
+      assert.equal(statuses.has(missingRun), false);
+    }
+    assert.equal(wtpHistory.resolveHistoryDriveStatuses([{ ...loneTrip, value: 0 }]).size, 0);
     for (const other of [undefined, { ...trip, id: 'WTP-Trip1' }, { ...trip, mqttTopic: 'other' },
       { ...trip, lastDataTime: new Date(when.getTime() - 1) }, { ...trip, value: 2 },
       { ...trip, status: 'fault' }, { ...trip, lastDataTime: new Date(when.getTime() - 360000) }]) {
@@ -1099,6 +1107,10 @@ test('SCADA All data export preserves separate archived readings and exact sourc
       timestamp: '2026-11-25T10:05:00+00:00', received_at: '2026-11-25T10:06:01.234+00:00' },
     { id: 'e', tag_id: 'WTP-ROF-FB1', section: 'wtp', value: 23.6632,
       timestamp: '2026-11-25T10:05:00+00:00', received_at: '2026-11-25T10:06:01.234+00:00' },
+    { id: 'f', tag_id: 'WTP-RECYCLE_PUMP01_TRIP_FB', section: 'wtp', value: 0, mqtt_topic: 'site',
+      timestamp: '2026-11-25T10:05:00+00:00', received_at: '2026-11-25T10:06:01.234+00:00' },
+    { id: 'g', tag_id: 'WTP-RECYCLE_PUMP02_TRIP_FB', section: 'wtp', value: 1, mqtt_topic: 'site',
+      timestamp: '2026-11-25T10:05:00+00:00', received_at: '2026-11-25T10:06:01.234+00:00' },
   ];
   let blob;
   const react = {
@@ -1154,6 +1166,11 @@ test('SCADA All data export preserves separate archived readings and exact sourc
   assert.ok(runRow);
   assert.equal(sheet.getCell(runRow, 9).value, 'TRIP');
   assert.equal(sheet.getCell(runRow, 5).value, 1);
+  for (const [name, expected] of [['Recycle pump 1',null],['Recycle pump 2','TRIP']]) {
+    const tripRow = rowNumbers.find(row => String(sheet.getCell(row, 4).value).startsWith(name));
+    assert.ok(tripRow);
+    assert.equal(sheet.getCell(tripRow,9).value,expected);
+  }
   const result = rowNumbers.map(row => [sheet.getCell(row, 1).value, sheet.getCell(row, 7).value ?? '', sheet.getCell(row, 8).value]);
   assert.deepEqual(result.sort(), records.map(record => [record.timestamp, record.received_at ?? '', String(record.value)]).sort());
 });
@@ -1173,7 +1190,7 @@ test('WTP original bytes preserve named readings inside repeated anonymous membe
   assert.equal(sharedWtp.decodeWtpEquipment('{"":{"TOTALIZER":"604","OUTLET_FLOW":0},"":"1"}').TOTALIZER,604);
 });
 
-test('WTP zero placeholders only yield to one valid measurement, regardless of packet order', () => {
+test('WTP analog zero placeholders yield to one measurement but digital zeros remain meaningful', () => {
   const invalid = sharedWtp.WTP_INVALID_FEEDBACK;
   const fields = [
     ['pt2', '0.0844'], ['pt3', '0'], ['CWR_LT_SCALED', '43.5203'],
@@ -1192,7 +1209,7 @@ test('WTP zero placeholders only yield to one valid measurement, regardless of p
     for (const [key, value] of Object.entries({
       PUMP2_PT: 0.0844, PT3: 1.0065, CWT: 43.5203, BACKWASH_TANK: 48.9161,
       TURBIDITY_INLET: 10, LOH_FB1: 11.7082, ROF_FB1: 55.2368, LOH_FB2: -4.3061,
-      PUMP1_PT: 0, OUTLET_FLOW: 0, TOTALIZER: 0, FLASH_MIXER_RUN_FB: 1,
+      PUMP1_PT: 0, OUTLET_FLOW: 0, TOTALIZER: 0, FLASH_MIXER_RUN_FB: sharedWtp.WTP_MIXED_DIGITAL,
       RECYCLE_PUMP02_RUN_FB: 1, RECYCLE_PUMP02_TRIP_FB: 1,
       VALVE4_OPEN_FB: 1, VALVE4_CLOSE_FB: 0,
     })) assert.equal(decoded[key], value, key);
@@ -1214,17 +1231,17 @@ test('WTP zero placeholders only yield to one valid measurement, regardless of p
   assert.equal(conflicts.TOTALIZER, 10);
 });
 
-test('WTP chooses the asserted duplicate bit while preserving separate feedback and faulting impossible values', () => {
+test('WTP rejects mixed RUN copies but retains a trip assertion and valid independent feedback', () => {
   const decoded = sharedWtp.decodeWtpEquipment('{"equipment_data":{' +
     '"RECYCLE_PUMP02_RUN_FB":1,"RECYCLE_PUMP02_TRIP_FB":1,"VALVE4_OPEN_FB":1,"VALVE4_CLOSE_FB":1,' +
     '"AIR_BLOWER_RUN_FB":1,"AIR_BLOWER_TRIP_FB":1,"AIR_BLOWER_RUN_FB":0,"AIR_BLOWER_TRIP_FB":0,' +
     '"VALVE5_OPEN_FB":0,"VALVE5_CLOSE_FB":0,"LOH02_SCALED":-104.0116,"SLDP_PUMP_RUN_FB":2,' +
     '"ALUM_AG02_RUN_FB":1,"ALUM_AG02TRIP_FB":1,"CWR_PUMP1_RUN_FB":0,"CWR_PUMP1_TRIP_FB":0}}');
   const rows = new Map(map('wtp',decoded).map(row => [row.tag_id,row]));
-  for (const key of ['VALVE4_OPEN_FB','VALVE4_CLOSE_FB','SLDP_PUMP_RUN_FB','LOH-FB2']) {
+  for (const key of ['VALVE4_OPEN_FB','VALVE4_CLOSE_FB','SLDP_PUMP_RUN_FB','LOH-FB2','AIR_BLOWER_RUN_FB']) {
     assert.equal(rows.get('WTP-'+key).quality,'fault',key);
   }
-  for (const key of ['RECYCLE_PUMP02_RUN_FB','RECYCLE_PUMP02_TRIP_FB','ALUM_AG02_RUN_FB','ALUM_AG02TRIP_FB','AIR_BLOWER_RUN_FB','AIR_BLOWER_TRIP_FB']) {
+  for (const key of ['RECYCLE_PUMP02_RUN_FB','RECYCLE_PUMP02_TRIP_FB','ALUM_AG02_RUN_FB','ALUM_AG02TRIP_FB','AIR_BLOWER_TRIP_FB']) {
     assert.equal(rows.get('WTP-'+key).quality,'good',key);
     assert.equal(rows.get('WTP-'+key).value,1,key);
   }
@@ -1234,6 +1251,86 @@ test('WTP chooses the asserted duplicate bit while preserving separate feedback 
   }
   const fixed = sharedWtp.decodeWtpEquipment('{"equipment_data":{"RECYCLE_PUMP02_RUN_FB":1,"RECYCLE_PUMP02_TRIP_FB":0,"LOH02_SCALED":"2.50","LOH02_SCALED":2.5}}');
   assert.ok(map('wtp',fixed).every(row=>row.quality==='good'));
+});
+
+test('Shahpur duplicate RUN never latches ON, invents OFF or hides an asserted trip', () => {
+  for (const base of ['RECYCLE_PUMP01','RECYCLE_PUMP02','AIR_BLOWER']) {
+    const run = base + '_RUN_FB', trip = base + '_TRIP_FB';
+    const copies = (key, values) => values.map(v => JSON.stringify(key) + ':' + JSON.stringify(v));
+    for (const [bits, tripBits, expected] of [
+      [[1,0],[0,0],'Fault'], [[0,1],[0,0],'Fault'], [[1,0,1],[0],'Fault'],
+      [[0,1,0],[0],'Fault'], [[1,0],[1,0],'Trip'], [[0,1],[0,1],'Trip'],
+      [[1,1],[0,0],'Run'], [[0,0],[0,0],'Off'], [[1],[0],'Run'], [[0],[1],'Trip'],
+    ]) {
+      const fields = [...copies(run,bits), ...copies(trip,tripBits), ...copies('ROF_SCALED',[23.7256,0])];
+      const decoded = sharedWtp.decodeWtpEquipment('{"":"rtu","":{' + fields.join(',') + '},"":"1"}');
+      const evidence = {};
+      const rows = mapReadings({section:'wtp',payload:decoded,topic:'wtp',timestamp:new Date()},evidence);
+      const byId = new Map(rows.map(row => [row.tag_id,row]));
+      const runRow = byId.get('WTP-' + run);
+      const tripRow = byId.get('WTP-' + trip);
+      assert.equal(byId.get('WTP-ROF-FB1').value,23.7256);
+      if (new Set(bits).size > 1) {
+        assert.equal(runRow.quality,'fault');
+        assert.equal(runRow.value,null);
+        assert.equal(Object.hasOwn(evidence,runRow.tag_id),false);
+        assert.notEqual(sharedWtp.resolveWtpMotorFeedback(null,tripRow.value,true),'Trip');
+      }
+      // Simulate a previous verified ON, then apply the newer cloud sample.
+      const cloudTag = row => cloud.applyCloudReading(wtpReading(row.tag_id, 1, {
+        lastDataTime:new Date(Date.now()-10000),instrumentType:'pump',min:0,max:1,
+      }),row);
+      const state = wtpLive.readWtpMotorState(cloudTag(runRow),cloudTag(tripRow));
+      assert.equal(state,expected,base + ' ' + JSON.stringify([bits,tripBits]));
+      const drawing = wtpLive.deriveWtpProcessActivity([cloudTag(runRow),cloudTag(tripRow)]);
+      assert.equal(drawing.fieldDrives.some(d => d.state === 'Run'),expected === 'Run');
+    }
+  }
+});
+
+test('Browser MQTT clears a previous ON on mixed copies and recovers on the next valid packet', async () => {
+  const sensors = load('src/config/shahpurSensors.ts').exports;
+  const alarms = [];
+  const { useMqttTagSync } = load('src/hooks/useMqttTagSync.ts', {
+    react: { useRef: current => ({current}), useCallback: fn => fn, useEffect: () => {} },
+    '@/config/shahpurSensors': sensors,
+    '@/lib/telemetryQuality': quality,
+    '@/contexts/ScadaContext': {getDefaultSetpoints: () => ({high:null,low:null})},
+    '@/contexts/AlarmContext': {useAlarm: () => ({ addAlarm: alarm => alarms.push(alarm) })},
+    sonner: {},
+  }).exports;
+  const base = 'RECYCLE_PUMP01';
+  const run = base + '_RUN_FB', trip = base + '_TRIP_FB';
+  const byKey = key => sensors.WTP_SENSORS.find(s => s.mqttKey === key);
+  let tags = [byKey(run),byKey(trip)].map((s,i) => ({...s, ...wtpReading(s.id,1-i,{mqttTopic:'site'})}));
+  const {processMqttMessage} = useMqttTagSync([],[],tags,()=>{},()=>{},apply=>{tags=apply(tags);});
+  for (const [a,b,t,state] of [[1,0,0,'Fault'],[1,0,1,'Trip'],[0,0,0,'Off'],[1,1,0,'Run']]) {
+    const payload = sharedWtp.normalizeWtpFields([[run,a],[trip,t],[run,b],[trip,0]]);
+    await processMqttMessage({timestamp:new Date(),section:'wtp',topic:'site',payload});
+    assert.equal(wtpLive.readWtpMotorState(...tags),state);
+    if (a !== b) assert.equal(wtpLive.readWtpTelemetry(tags[0]).value,null);
+  }
+  assert.equal(alarms.length,0);
+});
+
+test('WTP checks digital aliases across banks, and preserves measured ROF including zero', () => {
+  const decoded = sharedWtp.decodeWtpEquipment('{"equipment_data":{"MOTOR1_INDACTOR":1,"VALVE4_OPEN_FB":0,"ROF_FB1":0},' +
+    '"equipment_data":{"CWR_PUMP1_RUN_FB":0,"VALVE4_OPEN_FB":1,"ROF_SCALED":0}}');
+  assert.equal(decoded.MOTOR1_INDACTOR,sharedWtp.WTP_MIXED_DIGITAL);
+  assert.equal(decoded.VALVE4_OPEN_FB,sharedWtp.WTP_MIXED_DIGITAL);
+  assert.equal(decoded.ROF_FB1,0);
+  const sample = [wtpReading('INT-Pump1',0),wtpReading('INT-Pump2',0),
+    wtpReading('INT-Flow-OUT',99,{status:'fault'}),wtpReading('WTP-ROF-FB1',23.712)];
+  for (const mode of ['filter','rinse','backwash','air-scour']) {
+    const view = wtpLive.deriveWtpProcessActivity([...sample,wtpReading('phase',1)],{
+      filters:[{phase:{tag:'phase',values:{1:mode}}}],
+    });
+    const forward = ['filter','rinse'].includes(mode);
+    assert.equal(view.intakePumpsOff,true);
+    assert.equal(view.filterFeeds[0],false);
+    assert.equal(view.filters[0],forward ? null : mode);
+    assert.equal(view.checkFilterFlow,forward);
+  }
 });
 
 test('WTP outlet aliases and named banks resolve to one reading per instrument', () => {

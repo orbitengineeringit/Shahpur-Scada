@@ -56,7 +56,7 @@ type TrendTooltipProps = {
 
 interface TrendDataPoint {
   timestamp: string;
-  value: number;
+  value: number | null;
   time: string;
   driveStatus?: HistoricalDriveStatus;
   min?: number;
@@ -73,10 +73,16 @@ const feedbackColors = {
 };
 
 function formatTrendRows(rows: FeedbackReading[], tagId: string, timeFormat: string): TrendDataPoint[] {
-  const statuses = historyDriveTripTag(tagId) ? resolveHistoryDriveStatuses(rows) : undefined;
-  return rows.filter(row => row.tag_id === tagId && row.value != null).map(row => ({
+  const tripTag = historyDriveTripTag(tagId);
+  const statuses = tripTag ? resolveHistoryDriveStatuses(rows) : undefined;
+  const runSlots = tripTag ? new Set(rows.filter(row => row.tag_id === tagId && row.value != null)
+    .map(row => row.timestamp)) : undefined;
+  // An invalid RUN can be absent while TRIP is still recorded. Keep a gap
+  // in the RUN line and count any trip without plotting its bit as a RUN.
+  return rows.filter(row => (row.tag_id === tagId && row.value != null) ||
+    (runSlots && row.tag_id === tripTag && !runSlots.has(row.timestamp))).map(row => ({
     timestamp: row.timestamp,
-    value: Number(row.value),
+    value: row.tag_id === tagId ? Number(row.value) : null,
     time: format(new Date(row.timestamp), timeFormat),
     driveStatus: statuses?.get(row),
   }));
@@ -270,7 +276,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
   }, [open, activeTab, currentValue, driveBit]);
 
   const yDomain = useMemo(() => {
-    const values = processedData.map((d) => d.value);
+    const values = processedData.map((d) => d.value).filter((v): v is number => v !== null);
     if (values.length === 0) return [0, 10];
     const minValue = Math.min(...values);
     const maxValue = Math.max(...values);
@@ -332,10 +338,10 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
   }, [processedData]);
 
   const renderTrendChart = () => {
-    if (processedData.length === 0) {
+    if (processedData.length === 0 || (driveBit && processedData.every(point => point.value === null))) {
       return (
         <div className="h-full flex items-center justify-center text-muted-foreground text-sm">
-          <p>No data available</p>
+          <p>{driveBit ? `No ${driveBit} readings in this range` : 'No data available'}</p>
         </div>
       );
     }
@@ -397,6 +403,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
               <Area
                 type={digital ? 'stepAfter' : 'linear'}
                 dataKey="value"
+                connectNulls={false}
                 name={driveBit ? `${driveBit} bit` : 'Value'}
                 stroke={`url(#${gradientId})`}
                 strokeWidth={2.5}
@@ -511,7 +518,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
       if (driveBit === 'TRIP') return null;
       const trips = processedData.filter(point => point.driveStatus === 'TRIP').length;
       return <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span>Raw RUN bit. TRIP takes priority when both inputs are active.</span>
+        <span>Recorded RUN bit. TRIP takes priority when both inputs are active.</span>
         {trips > 0 && <strong className="text-rose-700 dark:text-rose-300">TRIP in {trips} samples</strong>}
       </div>;
     }
@@ -561,7 +568,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
   );
 
   const realtimeStats = useMemo(() => {
-    if (realtimeData.length === 0) return null;
+    if (driveBit || realtimeData.length === 0) return null;
     const values = realtimeData.map(d => d.value);
     const currentVal = values[values.length - 1];
     const minVal = Math.min(...values);
@@ -573,10 +580,10 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
       max: { val: maxVal.toFixed(2), zone: getZoneInfo(maxVal, highSetpoint, lowSetpoint) },
       avg: { val: avgVal.toFixed(2), zone: getZoneInfo(avgVal, highSetpoint, lowSetpoint) },
     };
-  }, [realtimeData, highSetpoint, lowSetpoint]);
+  }, [realtimeData, highSetpoint, lowSetpoint, driveBit]);
 
   const historicalStats = useMemo(() => {
-    if (historicalData.length === 0) return null;
+    if (driveBit || historicalData.length === 0) return null;
     const values = historicalData.map(d => d.value);
     const latestVal = values[values.length - 1];
     const minVal = Math.min(...values);
@@ -588,7 +595,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
       max: { val: maxVal.toFixed(2), zone: getZoneInfo(maxVal, highSetpoint, lowSetpoint) },
       avg: { val: avgVal.toFixed(2), zone: getZoneInfo(avgVal, highSetpoint, lowSetpoint) },
     };
-  }, [historicalData, highSetpoint, lowSetpoint]);
+  }, [historicalData, highSetpoint, lowSetpoint, driveBit]);
 
   const trendButtons = [
     { key: 'value' as const, icon: TrendingUp, label: 'Color Trend', shortLabel: 'Trend' },
@@ -606,7 +613,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
             </div>
             <div className="min-w-0 flex-1">
               <span className="text-sm sm:text-lg truncate block">{label}</span>
-              <span className="text-[10px] sm:text-sm text-muted-foreground font-normal">{driveBit ? `Raw PLC ${driveBit} bit` : `(${unit})`}</span>
+              <span className="text-[10px] sm:text-sm text-muted-foreground font-normal">{driveBit ? `Recorded PLC ${driveBit} bit` : `(${unit})`}</span>
             </div>
             {!driveBit && <CurrentZoneBadge />}
           </DialogTitle>

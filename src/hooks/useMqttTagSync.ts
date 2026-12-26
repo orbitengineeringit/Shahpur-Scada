@@ -1,7 +1,7 @@
 import { useCallback, useRef, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import type { MqttMessage } from '@/contexts/MqttContext';
-import { resolveWtpMotorFeedback, wtpMotorFeedback } from '../../supabase/functions/_shared/wtpEquipment';
+import { resolveWtpMotorFeedback, WTP_MIXED_DIGITAL, wtpMotorFeedback } from '../../supabase/functions/_shared/wtpEquipment';
 import { engineeringNumber, intakeTotalizer } from '../../supabase/functions/_shared/measurement';
 import { type TagData, getDefaultSetpoints } from '@/contexts/ScadaContext';
 import { toast } from 'sonner';
@@ -262,7 +262,7 @@ export const useMqttTagSync = (
       try {
         const uncached = logsToWrite.filter(l => !tagConfigCache.current.has(`${l.section}-${l.tagId}`));
         if (uncached.length > 0) {
-          await Promise.all(uncached.map(l => ensureTagConfigExists(l.section as any, l.tagId)));
+          await Promise.all(uncached.map(l => ensureTagConfigExists(l.section, l.tagId)));
         }
         const logsToInsert = logsToWrite
           .filter(log => tagConfigCache.current.has(`${log.section}-${log.tagId}`))
@@ -429,7 +429,12 @@ export const useMqttTagSync = (
         alarmActiveSince.current.delete(`${sensorId}-TripAlarm`);
         const faultKey = `${sensorId}-SignalFault`;
         const faultStart = alarmActiveSince.current.get(faultKey);
-        if (!faultStart) {
+        // Opposing copies are a data-quality problem, not a measured low
+        // value or a hardware failure. The quality state below clears ON.
+        const mixedDigital = section === 'wtp' && rawValue === WTP_MIXED_DIGITAL;
+        if (mixedDigital) {
+          alarmActiveSince.current.delete(faultKey);
+        } else if (!faultStart) {
           alarmActiveSince.current.set(faultKey, nowTime);
         } else if (nowTime - faultStart > 30000) {
           const msg = `Sensor Fault: ${sensor.label} (${sensorId}) has an invalid reading.`;
@@ -441,7 +446,7 @@ export const useMqttTagSync = (
         }
         const receivedAt = message.timestamp instanceof Date ? message.timestamp : new Date();
         setter(prev => prev.map(t => t.id === sensorId
-          ? { ...t, status: 'fault' as const, isActive: false, timestamp: receivedAt, lastDataTime: receivedAt, mqttTopic: topic, source: 'mqtt' as const }
+          ? { ...t, value: mixedDigital ? NaN : t.value, status: 'fault' as const, isActive: false, timestamp: receivedAt, lastDataTime: receivedAt, mqttTopic: topic, source: 'mqtt' as const }
           : t));
         continue;
       }
