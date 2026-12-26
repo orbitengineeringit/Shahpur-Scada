@@ -31,9 +31,10 @@ interface InstrumentCardProps {
   section: 'intake' | 'oht' | 'wtp';
   index: number;
   pumpComponent?: 'intake' | 'wtp';
+  filterFeedActive?: boolean;
 }
 
-const InstrumentCard: React.FC<InstrumentCardProps> = memo(({ tag, sensor, section, index, pumpComponent }) => {
+const InstrumentCard: React.FC<InstrumentCardProps> = memo(({ tag, sensor, section, index, pumpComponent, filterFeedActive }) => {
   const { updateTagAlarmSettings } = useScada();
   const [isFlickering, setIsFlickering] = useState(false);
   const [showAlarmSettings, setShowAlarmSettings] = useState(false);
@@ -61,6 +62,7 @@ const InstrumentCard: React.FC<InstrumentCardProps> = memo(({ tag, sensor, secti
     : tag.source !== 'simulated' && (connection === 'connected' || connection === 'inactive');
   const shownValue = hasLiveValue ? tag.value : 0;
   const instrumentValue = hasLiveValue ? shownValue : null;
+  const filterReadingOnly = tag.id === 'WTP-ROF-FB1' && !filterFeedActive;
 
   const renderInstrument = () => {
     const showNotInstalled = sensor.notInstalled || tag.notInstalled;
@@ -104,7 +106,7 @@ const InstrumentCard: React.FC<InstrumentCardProps> = memo(({ tag, sensor, secti
         const flowDir = sensor.id?.toLowerCase().includes('in') ? 'inlet' as const
           : sensor.id?.toLowerCase().includes('out') ? 'outlet' as const
           : undefined;
-        return <FlowIndicator value={instrumentValue} unit={tag.unit} max={tag.max} direction={flowDir} />;
+        return <FlowIndicator value={instrumentValue} unit={tag.unit} max={tag.max} direction={flowDir} allowMotion={!filterReadingOnly} />;
       }
       case 'totalizer':
         return <TotalizerDisplay value={instrumentValue} unit={tag.unit} />;
@@ -219,6 +221,9 @@ const InstrumentCard: React.FC<InstrumentCardProps> = memo(({ tag, sensor, secti
           <div className="flex items-center justify-between mb-1.5 sm:mb-2 shrink-0">
             <div className="min-w-0">
               <span className="block text-[10px] sm:text-xs text-muted-foreground font-medium truncate">{sensor.label}</span>
+              {filterReadingOnly && shownValue > 0 && (
+                <span className="block text-xs font-semibold text-amber-800 dark:text-amber-300">Check ROF · verify intake</span>
+              )}
               {connection === 'fault' && (
                 <span className="text-[9px] font-bold uppercase text-destructive" role="status">Signal fault</span>
               )}
@@ -285,6 +290,7 @@ const InstrumentCard: React.FC<InstrumentCardProps> = memo(({ tag, sensor, secti
   );
 }, (prev, next) => {
   return (
+    prev.filterFeedActive === next.filterFeedActive &&
     prev.tag.value === next.tag.value &&
     prev.tag.timestamp === next.tag.timestamp &&
     prev.tag.lastDataTime === next.tag.lastDataTime &&

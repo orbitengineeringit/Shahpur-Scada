@@ -205,6 +205,7 @@ const wtpLive = load('src/lib/wtpProcessActivity.ts', {
     '@/lib/telemetryQuality': quality,
   }).exports,
 }).exports;
+const wtpHistory = load('src/lib/wtpHistoryFeedback.ts').exports;
 
 function wtpReading(id, value, options = {}) {
   return { ...tag, id, value, source: 'mqtt', lastDataTime: new Date(), ...options };
@@ -356,6 +357,72 @@ test('WTP rotation uses independent digital run and trip feedback', () => {
   assert.equal(wtpLive.deriveWtpProcessActivity([wtpReading('WTP-Pump1', 7)]).pumpStates[0], 'Fault');
 });
 
+test('Recycle pumps and blower require a matching RUN/TRIP pair in process, cards and history', () => {
+  const motors = sharedWtp.wtpMotorFeedback.filter(m => sharedWtp.isPairedWtpRunTag(m.runTag));
+  assert.equal(motors.length, 3);
+  const when = new Date();
+  const packet = { lastDataTime: when, mqttTopic: 'site' };
+  const sample = { timestamp: '2026-12-19T11:05:00Z', received_at: '2026-12-19T11:09:43.123456Z', mqtt_topic: 'site' };
+  for (const motor of motors) {
+    for (const [run, trip, state, label] of [[1, 1, 'Trip', 'TRIP'], [1, 0, 'Run', 'ON'], [0, 1, 'Trip', 'TRIP'], [0, 0, 'Off', 'OFF']]) {
+      const liveRun = wtpReading(motor.runTag, run, packet);
+      const liveTrip = wtpReading(motor.tripTag, trip, packet);
+      assert.equal(wtpLive.readWtpMotorState(liveRun, liveTrip), state);
+      const fromCloud = tag => cloud.applyCloudReading({ ...tag, lastDataTime: undefined },
+        { tag_id: tag.id, value: tag.value, quality: 'good', received_at: when.toISOString(), mqtt_topic: 'shahpur/wtp' });
+      assert.equal(wtpLive.readWtpMotorState(fromCloud(liveRun), fromCloud(liveTrip)), state);
+      const drawing = wtpLive.deriveWtpProcessActivity([liveRun, liveTrip]);
+      assert.equal(drawing.fieldDrives.filter(d => d.state === state).length, 1);
+      const a = { ...sample, tag_id: motor.runTag, value: run };
+      const b = { ...sample, tag_id: motor.tripTag, value: trip };
+      assert.equal(wtpHistory.resolveHistoryDriveStatuses([b, a]).get(a), label);
+      assert.equal(wtpHistory.resolveHistoryDriveStatuses([a, a, b]).size, 0);
+      for (const mismatch of [{ mqtt_topic: 'other' }, { received_at: null }, { received_at: '2026-12-19T11:09:43.123457Z' }]) {
+        assert.equal(wtpHistory.resolveHistoryDriveStatuses([a, { ...b, ...mismatch }]).size, 0);
+      }
+    }
+    const run = wtpReading(motor.runTag, 1, packet);
+    const trip = wtpReading(motor.tripTag, 0, packet);
+    for (const other of [undefined, { ...trip, id: 'WTP-Trip1' }, { ...trip, mqttTopic: 'other' },
+      { ...trip, lastDataTime: new Date(when.getTime() - 1) }, { ...trip, value: 2 },
+      { ...trip, status: 'fault' }, { ...trip, lastDataTime: new Date(when.getTime() - 360000) }]) {
+      assert.notEqual(wtpLive.readWtpMotorState(run, other), 'Run');
+    }
+  }
+});
+
+test('Contradictory feedback never lights green or spins a motor and ROF alone does not animate', () => {
+  const React = require('react');
+  const { renderToStaticMarkup: render } = require('react-dom/server');
+  const vessels = load('src/components/WtpVessels.tsx', { './WtpVessels.css': {} }, { React }).exports;
+  const motors = load('src/components/WtpMachinery.tsx', {
+    '@/lib/wtpProcessActivity': wtpLive, './WtpVessels': vessels, './WtpMachinery.css': {},
+  }, { React }).exports;
+  const { WtpDriveStatus } = load('src/components/WtpProcessSimulation.tsx', {
+    './WtpPlantDrawing': {}, './WtpProcessSimulation.css': {}, '@/lib/wtpProcessActivity': wtpLive,
+  }, { React }).exports;
+  const state = sharedWtp.resolveWtpMotorFeedback(1, 1, true, 'WTP-AIR_BLOWER_RUN_FB');
+  const badge = render(React.createElement(WtpDriveStatus, { state }));
+  assert.match(badge, />TRIP</);
+  assert.doesNotMatch(badge, /data-tone="running"|>ON<|CONFLICT/);
+  for (const kind of ['pump', 'blower']) {
+    const art = state => render(React.createElement(motors.WtpMotorArtwork, { kind, name: kind, state }));
+    assert.doesNotMatch(art(state), /--running|fan-turn|#22ff85/);
+    assert.match(art('Run'), /--running/);
+  }
+  const flow = load('src/components/instruments/FlowIndicator.tsx', {
+    react: { ...React, default: React },
+  }).exports.default;
+  const signal = wtpReading('WTP-ROF-FB1', 40.50);
+  const intake = wtpReading('INT-Flow-OUT', 0);
+  const view = wtpLive.deriveWtpProcessActivity([signal, intake]);
+  assert.equal(view.checkFilterFlow, true);
+  const html = render(React.createElement(flow, { value: signal.value, max: 200, unit: 'm³/hr', allowMotion: view.filterFeeds[0] }));
+  assert.match(html, /40\.50/);
+  assert.doesNotMatch(html, /<animate/);
+  assert.equal(wtpLive.deriveWtpProcessActivity([{ ...signal, value: 0 }, intake]).checkFilterFlow, false);
+});
+
 test('WTP requires a fresh same-sample stopped RUN bit to confirm a trip', () => {
   const state = wtpLive.readWtpMotorState;
   const now = Date.now();
@@ -417,13 +484,14 @@ test('scheduled WTP alarms use same-packet motor feedback and keep standalone va
 });
 
 test('HMI mixer, numbered agitators and valves require their own feedback', () => {
+  const blowerSample = { lastDataTime: new Date(), mqttTopic: 'site' };
   const samples = [
     wtpReading('WTP-FLASH_MIXER_RUN_FB', 1), wtpReading('WTP-FLASH_MIXER_TRIP_FB', 0),
     wtpReading('WTP-ALUM_AG02_RUN_FB', 1), wtpReading('WTP-ALUM_AG02TRIP_FB', 0),
     wtpReading('WTP-CWR_VALVE1_OPEN_FB', 1), wtpReading('WTP-CWR_VALVE1_CLOSE_FB', 0),
     wtpReading('WTP-VALVE3_OPEN_FB', 0), wtpReading('WTP-VALVE3_CLOSE_FB', 0),
     wtpReading('WTP-VALVE4_OPEN_FB', 1), wtpReading('WTP-VALVE4_CLOSE_FB', 1),
-    wtpReading('WTP-AIR_BLOWER_RUN_FB', 1), wtpReading('WTP-AIR_BLOWER_TRIP_FB', 0),
+    wtpReading('WTP-AIR_BLOWER_RUN_FB', 1, blowerSample), wtpReading('WTP-AIR_BLOWER_TRIP_FB', 0, blowerSample),
   ];
   const view = wtpLive.deriveWtpProcessActivity(samples);
   assert.equal(view.mixing, true);
@@ -482,6 +550,7 @@ test('WTP can consume explicitly mapped field signals without assigning activity
 
 test('history and alarms asset filters isolate OHT-1 and OHT-2 and purge legacy Mohgaon footprints',()=>{
   const historyModule = load('src/pages/HistoryPage.tsx', {
+    '@/lib/wtpHistoryFeedback': wtpHistory,
     '@/config/shahpurSensors': load('src/config/shahpurSensors.ts').exports,
     '@/integrations/supabase/client': { supabase: {} },
     '@/contexts/ScadaContext': { useScada: () => ({ plantName: 'Shahpur SCADA' }) },
@@ -1024,6 +1093,12 @@ test('SCADA All data export preserves separate archived readings and exact sourc
       timestamp: '2026-11-25T10:00:00.123456+00:00', received_at: '2026-11-25T10:00:03.765432+00:00' },
     { id: 'b', tag_id: 'OHT2-Flow', section: 'oht', value: 0,
       timestamp: '2026-11-25T10:01:00+00:00', received_at: null },
+    { id: 'c', tag_id: 'WTP-AIR_BLOWER_RUN_FB', section: 'wtp', value: 1, mqtt_topic: 'site',
+      timestamp: '2026-11-25T10:05:00+00:00', received_at: '2026-11-25T10:06:01.234+00:00' },
+    { id: 'd', tag_id: 'WTP-AIR_BLOWER_TRIP_FB', section: 'wtp', value: 1, mqtt_topic: 'site',
+      timestamp: '2026-11-25T10:05:00+00:00', received_at: '2026-11-25T10:06:01.234+00:00' },
+    { id: 'e', tag_id: 'WTP-ROF-FB1', section: 'wtp', value: 23.6632,
+      timestamp: '2026-11-25T10:05:00+00:00', received_at: '2026-11-25T10:06:01.234+00:00' },
   ];
   let blob;
   const react = {
@@ -1036,6 +1111,7 @@ test('SCADA All data export preserves separate archived readings and exact sourc
     useRef: value => ({ current: value }),
   };
   const { exports } = load('src/pages/HistoryPage.tsx', {
+    '@/lib/wtpHistoryFeedback': wtpHistory,
     react,
     exceljs: { default: { Workbook: FixtureWorkbook } },
     'date-fns': { format: () => '25 Nov 2026', startOfDay: date => date, endOfDay: date => date },
@@ -1071,8 +1147,14 @@ test('SCADA All data export preserves separate archived readings and exact sourc
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(Buffer.from(await blob.arrayBuffer()));
   const sheet = workbook.getWorksheet('Historical Records');
-  assert.equal(sheet.rowCount, 6);
-  const result = [5, 6].map(row => [sheet.getCell(row, 1).value, sheet.getCell(row, 7).value ?? '', sheet.getCell(row, 8).value]);
+  assert.equal(sheet.rowCount, 4 + records.length);
+  const rowNumbers = records.map((_, i) => i + 5);
+  assert.equal(sheet.getCell(4, 9).value, 'Drive status');
+  const runRow = rowNumbers.find(row => String(sheet.getCell(row, 4).value).includes('RUN bit'));
+  assert.ok(runRow);
+  assert.equal(sheet.getCell(runRow, 9).value, 'TRIP');
+  assert.equal(sheet.getCell(runRow, 5).value, 1);
+  const result = rowNumbers.map(row => [sheet.getCell(row, 1).value, sheet.getCell(row, 7).value ?? '', sheet.getCell(row, 8).value]);
   assert.deepEqual(result.sort(), records.map(record => [record.timestamp, record.received_at ?? '', String(record.value)]).sort());
 });
 

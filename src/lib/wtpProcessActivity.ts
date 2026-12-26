@@ -1,6 +1,6 @@
 import type { TagData } from '@/contexts/ScadaContext';
 import { getTagConnection } from '@/hooks/useTagConnection';
-import { resolveWtpMotorFeedback } from '../../supabase/functions/_shared/wtpEquipment';
+import { isPairedWtpRunTag, resolveWtpMotorFeedback } from '../../supabase/functions/_shared/wtpEquipment';
 
 type Pair<T> = readonly [T, T];
 type TransferBank<T> = readonly [T, T, T];
@@ -80,6 +80,7 @@ export type WtpProcessActivity = {
   filters: Pair<WtpFilterMode | null>;
   filterFeeds: Pair<boolean>;
   filterOutlets: Pair<boolean>;
+  checkFilterFlow: boolean;
   inletFlow: Feedback;
   outletFlow: Feedback;
   clearInflow: Feedback;
@@ -168,7 +169,11 @@ export function isSameWtpSample(run?: TagData, trip?: TagData) {
 export function readWtpMotorState(runTag?: TagData, tripTag?: TagData): WtpPumpState {
   const run = readWtpTelemetry(runTag);
   const trip = readWtpTelemetry(tripTag);
-  return resolveWtpMotorFeedback(run.value, trip.value, isSameWtpSample(runTag, tripTag))
+  if (isPairedWtpRunTag(runTag?.id) && run.value !== null) {
+    if (trip.value === null) return trip.status;
+    if (!runTag?.mqttTopic || tripTag?.id !== runTag.id.replace(/_RUN_FB$/, '_TRIP_FB')) return 'Fault';
+  }
+  return resolveWtpMotorFeedback(run.value, trip.value, isSameWtpSample(runTag, tripTag), runTag?.id)
     ?? (run.value !== null ? 'Fault' : run.status);
 }
 
@@ -318,6 +323,7 @@ export function deriveWtpProcessActivity(tags: readonly TagData[], mapping: WtpP
     filters,
     filterFeeds,
     filterOutlets,
+    checkFilterFlow: hasFlow(filterFlow[0]) === true && inletFlow !== true && filters[0] === null,
     inletFlow,
     outletFlow,
     clearInflow,
