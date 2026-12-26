@@ -343,12 +343,13 @@ function recordMotorIndications(rows: Map<string, CollectorReading>) {
       run.mqtt_topic === trip.mqtt_topic;
     const target = paired ? trip : run;
     if (!target || target.quality !== 'good' || (paired && !sameSample)) continue;
-    const input = isRecycleRunTag(runTag) && run.quality === 'plc_input' && run.value === 1;
-    const state = resolveWtpMotorFeedback(run.quality === 'good' || input ? run.value : null,
+    // A repeated [1,0] is evidence of the two inputs only. Keep it alongside
+    // the good TRIP bit, without manufacturing a RUN or a stop.
+    if (isRecycleRunTag(runTag) && run.quality === 'plc_input' && run.value === 1) target.plc_run_input = 1;
+    const state = resolveWtpMotorFeedback(run.quality === 'good' ? run.value : null,
       sameSample ? trip?.value : null, sameSample, runTag);
     if (!state) continue;
     target.drive_status = state === 'Run' ? 'ON' : state === 'Off' ? 'OFF' : 'TRIP';
-    if (input) target.plc_run_input = 1;
   }
 }
 

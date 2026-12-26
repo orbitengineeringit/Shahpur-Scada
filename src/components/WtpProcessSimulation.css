@@ -280,6 +280,13 @@
 
 .wtp-device-status[data-tone="running"] { color: var(--wtp-run, hsl(var(--success))); }
 .wtp-device-status[data-tone="alarm"] { color: var(--wtp-alarm, hsl(var(--destructive))); }
+.wtp-device-status.wtp-feedback-warning {
+  display: inline-flex;
+  color: #b26a02;
+  pointer-events: auto;
+  cursor: help;
+}
+.dark .wtp-device-status.wtp-feedback-warning { color: #d88a0c; }
 
 .wtp-valve-bank {
   display: grid;

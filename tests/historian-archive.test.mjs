@@ -77,6 +77,15 @@ test('WTP drive indications and PLC evidence survive raw archive decoding and re
   assert.deepEqual(cells.get(rows[3].tag_id), [1, '', '']);
 });
 
+test('Sheets retains split RUN evidence without treating a clear TRIP bit as OFF or ON', () => {
+  const stamp = '2026-12-26T08:25:00Z';
+  const rows = stationReadings([{
+    id:'r', timestamp:stamp, received_at:stamp, section:'wtp', tag_id:'WTP-RECYCLE_PUMP01_TRIP_FB',
+    value:0, drive_status:null, plc_run_input:1, source:'backend:5min',
+  }]).get('WTP_Logs');
+  assert.deepEqual(rows[0].slice(4),[0,stamp,'backend:5min','',1]);
+});
+
 test('WTP Sheets writer safely extends seven columns, checks saved status and resumes without duplicates', async t => {
   const sheets = ['Intake_Logs', 'WTP_Logs', 'OHT_1_Logs', 'OHT_2_Logs'].map((title, sheetId) => ({
     properties: { sheetId, title, gridProperties: { rowCount: 1000, columnCount: 7 } },

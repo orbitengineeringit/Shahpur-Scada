@@ -38,6 +38,7 @@ import { logError, logWarn } from '@/lib/errorLogger';
 import { readArchiveHistory, readArchivePage, resolveHistorianDates, type DateWindow } from '@/lib/historianArchiveClient';
 import { ALL_SENSORS } from '@/config/shahpurSensors';
 import { historyDriveBit, resolveHistoryDriveStatuses, type HistoricalDriveStatus } from '@/lib/wtpHistoryFeedback';
+import { recycleRunHint } from '@/lib/wtpProcessActivity';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -1081,7 +1082,7 @@ const HistoryPage: React.FC = () => {
       return a.tag_id.localeCompare(b.tag_id);
     });
   }, [logs]);
-  const hasDriveStatuses = sortedLogs.some(log => log.driveStatus);
+  const hasDriveStatuses = sortedLogs.some(log => log.driveStatus || log.plc_run_input === 1);
 
   return (
     <div className="min-h-screen flex flex-col bg-background grid-pattern relative overflow-hidden">
@@ -1324,10 +1325,15 @@ const HistoryPage: React.FC = () => {
                                 </div>
                               </TableCell>
                               {hasDriveStatuses && <TableCell className="py-3.5 sm:py-4 whitespace-nowrap">
+                                {log.plc_run_input === 1 && log.driveStatus !== 'TRIP' && (
+                                  <span className="mr-1.5 text-amber-700 dark:text-amber-300" role="img"
+                                    aria-label={recycleRunHint} title={recycleRunHint}>⚠</span>
+                                )}
                                 {log.driveStatus && (
                                   <span className={cn(
                                     'mr-2 inline-block rounded-md px-2 py-1 text-xs font-bold',
-                                    log.driveStatus === 'ON' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                    log.driveStatus === 'ON' && log.plc_run_input === 1 ? 'bg-muted text-muted-foreground'
+                                      : log.driveStatus === 'ON' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                                       : log.driveStatus === 'TRIP' ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                                       : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
                                   )} title={log.plc_run_input === 1 ? 'Recorded PLC RUN input 1, TRIP bit ' + log.value :
