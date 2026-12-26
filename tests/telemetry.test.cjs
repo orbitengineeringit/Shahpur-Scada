@@ -441,6 +441,15 @@ test('Stored status wins over an older RUN in the slot, and missing status does 
   assert.equal(statuses.has(older),false);
   assert.equal(statuses.get(on),'ON');
   assert.equal(wtpHistory.resolveHistoryDriveStatuses([on]).get(on),'ON');
+  const legacy = [tag(run,0,0,1),tag(trip,0,0,1)];
+  for (const interval of [30*60000,60*60000,24*60*60000]) {
+    for (const mixed of [[...legacy,tripped],[tripped,...legacy]]) {
+      const sampled=wtpHistory.resolveHistoryDriveStatuses(mixed,interval);
+      assert.equal(sampled.size,1);
+      assert.equal(sampled.get(tripped),'TRIP');
+    }
+    assert.equal(wtpHistory.resolveHistoryDriveStatuses([...legacy,clearOnly],interval).size,0);
+  }
   const points=driveTrendPoints(rows,run,trip,statuses);
   assert.deepEqual(Array.from(points,p=>p.value===null?null:driveAxis[p.value]),['ON','TRIP',null,'OFF',null]);
   assert.deepEqual(Array.from(points,p=>[p.runBit,p.tripBit]),[[1,0],[undefined,1],[undefined,undefined],[0,0],[undefined,undefined]]);

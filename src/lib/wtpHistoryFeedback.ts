@@ -26,14 +26,21 @@ export function historyDriveBit(tagId: string) {
 // A snapshot may retain an earlier RUN when a later packet has an invalid RUN.
 // Group by slot first so a mismatched pair cannot look like an isolated TRIP.
 // Legacy rows contain the saved PLC bits, not the original duplicate registers.
-export function resolveHistoryDriveStatuses<T extends FeedbackReading>(rows: readonly T[]) {
-  const pairs = new Map<string, { run?: T; trip?: T; duplicate?: boolean }>();
+export function resolveHistoryDriveStatuses<T extends FeedbackReading>(rows: readonly T[], intervalMs?: number) {
+  const pairs = new Map<string, { at: number; run?: T; trip?: T; duplicate?: boolean }>();
   const statuses = new Map<T, HistoricalDriveStatus>();
   for (const row of rows) {
     const runTag = runByTrip.get(row.tag_id) ?? (tripByRun.has(row.tag_id) ? row.tag_id : undefined);
-    if (!runTag || !Number.isFinite(Date.parse(row.timestamp))) continue;
-    const key = JSON.stringify([runTag, row.timestamp]);
-    const pair = pairs.get(key) ?? {};
+    if (!runTag) continue;
+    const at = Date.parse(row.timestamp);
+    if (!Number.isFinite(at)) continue;
+    // A legacy indication can sit on RUN while the next one sits on TRIP.
+    // For interval reports select one whole latest slot per drive, in either
+    // arrival order. Keep the original bit rows available for the export.
+    const key = JSON.stringify([runTag, intervalMs ? Math.floor(at / intervalMs) : row.timestamp]);
+    const previous = pairs.get(key);
+    if (previous && previous.at > at) continue;
+    const pair = previous?.at === at ? previous : { at };
     const field = row.tag_id === runTag ? 'run' : 'trip';
     if (pair[field]) pair.duplicate = true;
     pair[field] = row;
