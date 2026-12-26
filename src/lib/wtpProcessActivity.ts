@@ -1,6 +1,6 @@
 import type { TagData } from '@/contexts/ScadaContext';
 import { getTagConnection } from '@/hooks/useTagConnection';
-import { isPairedWtpRunTag, resolveWtpMotorFeedback } from '../../supabase/functions/_shared/wtpEquipment';
+import { isPairedWtpRunTag, isRecycleRunTag, resolveWtpMotorFeedback } from '../../supabase/functions/_shared/wtpEquipment';
 
 type Pair<T> = readonly [T, T];
 type TransferBank<T> = readonly [T, T, T];
@@ -31,7 +31,7 @@ export const wtpProcessReadouts = {
 } as const;
 
 export type WtpFilterMode = 'idle' | 'filter' | 'air-scour' | 'backwash' | 'rinse';
-export type WtpPumpState = 'Run' | 'Off' | 'Trip' | 'Fault' | 'Stale' | 'No data';
+export type WtpPumpState = 'Run' | 'PlcRun' | 'Off' | 'Trip' | 'Fault' | 'Stale' | 'No data';
 export type WtpValveFeedback = {
   name: string;
   position: 'Open' | 'Closed' | 'Unconfirmed' | 'Conflict' | 'Stale' | 'No data' | 'Fault';
@@ -174,6 +174,8 @@ export function readWtpMotorState(runTag?: TagData, tripTag?: TagData): WtpPumpS
     if (run.value === null && run.status !== 'Fault') return run.status;
     if (trip.value === null) return trip.status;
     if (!runTag?.mqttTopic || tripTag?.id !== runTag.id.replace(/_RUN_FB$/, '_TRIP_FB')) return 'Fault';
+    if (runTag.plcRunInput && isRecycleRunTag(runTag.id) && run.status === 'Fault' &&
+        trip.value === 0 && isSameWtpSample(runTag, tripTag)) return 'PlcRun';
   }
   return resolveWtpMotorFeedback(run.value, trip.value, isSameWtpSample(runTag, tripTag), runTag?.id)
     ?? (run.value !== null ? 'Fault' : run.status);

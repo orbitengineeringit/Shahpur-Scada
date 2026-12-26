@@ -1,7 +1,7 @@
 import { useCallback, useRef, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import type { MqttMessage } from '@/contexts/MqttContext';
-import { resolveWtpMotorFeedback, WTP_MIXED_DIGITAL, wtpMotorFeedback } from '../../supabase/functions/_shared/wtpEquipment';
+import { isRecycleRunTag, resolveWtpMotorFeedback, WTP_MIXED_DIGITAL, WTP_PLC_RUN_INPUT, wtpMotorFeedback } from '../../supabase/functions/_shared/wtpEquipment';
 import { engineeringNumber, intakeTotalizer } from '../../supabase/functions/_shared/measurement';
 import { type TagData, getDefaultSetpoints } from '@/contexts/ScadaContext';
 import { toast } from 'sonner';
@@ -431,7 +431,8 @@ export const useMqttTagSync = (
         const faultStart = alarmActiveSince.current.get(faultKey);
         // Opposing copies are a data-quality problem, not a measured low
         // value or a hardware failure. The quality state below clears ON.
-        const mixedDigital = section === 'wtp' && rawValue === WTP_MIXED_DIGITAL;
+        const plcRunInput = section === 'wtp' && isRecycleRunTag(sensorId) && rawValue === WTP_PLC_RUN_INPUT;
+        const mixedDigital = plcRunInput || (section === 'wtp' && rawValue === WTP_MIXED_DIGITAL);
         if (mixedDigital) {
           alarmActiveSince.current.delete(faultKey);
         } else if (!faultStart) {
@@ -446,7 +447,7 @@ export const useMqttTagSync = (
         }
         const receivedAt = message.timestamp instanceof Date ? message.timestamp : new Date();
         setter(prev => prev.map(t => t.id === sensorId
-          ? { ...t, value: mixedDigital ? NaN : t.value, status: 'fault' as const, isActive: false, timestamp: receivedAt, lastDataTime: receivedAt, mqttTopic: topic, source: 'mqtt' as const }
+          ? { ...t, plcRunInput, value: mixedDigital ? NaN : t.value, status: 'fault' as const, isActive: false, timestamp: receivedAt, lastDataTime: receivedAt, mqttTopic: topic, source: 'mqtt' as const }
           : t));
         continue;
       }
@@ -698,7 +699,7 @@ export const useMqttTagSync = (
               ? (pumpValue ?? displayValue)
               : displayValue;
             return {
-              ...t, value: tagValue, timestamp: receivedAt, source: 'mqtt' as const,
+              ...t, plcRunInput: false, value: tagValue, timestamp: receivedAt, source: 'mqtt' as const,
               mqttTopic: topic, isActive: true, lastDataTime: receivedAt, status: 'connected' as const
             };
           }

@@ -1288,6 +1288,63 @@ test('Shahpur duplicate RUN never latches ON, invents OFF or hides an asserted t
   }
 });
 
+function recyclePacket(edit = (_, second) => second) {
+  const first = {
+    pt1:0,pt2:0,pt3:0,CWR_LT_SCALED:12.958,BACKWASH_LT_SCALED:33.3142,OCFM_SCALED:0,
+    RAW_PH_SCALED:0, RAW_TURBIDITY_SCALED:10,CWR_PH_SCALED:9.546,CWR_TURBIDITY_SCALED:0,
+    CWR_CHLORINE_SCALED:0, LOH_SCALED:51.6854, POST_CL02_TRIP_FB:1,
+    RECYCLE_PUMP01_RUN_FB:1,RECYCLE_PUMP01_TRIP_FB:0,RECYCLE_PUMP02_RUN_FB:1,RECYCLE_PUMP02_TRIP_FB:0,
+    SLDP_PUMP_RUN_FB:0,SLDP_PUMP_TRIP_FB:1,AIR_BLOWER_RUN_FB:1,AIR_BLOWER_TRIP_FB:1,
+    ROF_SCALED:23.5882,LOH02_SCALED:35.7443,
+  };
+  const second = Object.fromEntries(Object.keys(first).map(k=>[k,0]));
+  edit(first,second);
+  const bank = block => Object.entries(block).map(([k,v]) => JSON.stringify(k)+':'+JSON.stringify(String(v))).join(',');
+  return '{"":"id","":{' + bank(first) + ',"CWR_VALVE1_OPEN_FB":1,' + bank(second) + '},"":"1"}';
+}
+
+test('A padded register bank can report a PLC input but cannot confirm motion, runtime, or a stopped-motor alarm', () => {
+  const decoded = sharedWtp.decodeWtpEquipment(recyclePacket());
+  const stamp = new Date();
+  const evidence = {};
+  const rows = mapReadings({section:'wtp',payload:decoded,topic:'wtp',timestamp:stamp},evidence);
+  const row = id => rows.find(r=>r.tag_id===id);
+  const asCloud = id => cloud.applyCloudReading(wtpReading(id,1,{lastDataTime:undefined,min:0,max:1,instrumentType:'pump'}),row(id));
+  for (const num of ['01','02']) {
+    const key = 'RECYCLE_PUMP'+num+'_RUN_FB', runId = 'WTP-'+key,tripId = runId.replace('_RUN_','_TRIP_');
+    assert.equal(decoded[key],sharedWtp.WTP_PLC_RUN_INPUT);
+    assert.equal(row(runId).quality,'plc_input');
+    assert.equal(row(runId).value,1);
+    assert.equal(Object.hasOwn(evidence,runId),false);
+    assert.equal(sharedWtp.resolveWtpMotorFeedback(decoded[key],0,true),undefined);
+    const r=asCloud(runId), t=asCloud(tripId);
+    assert.equal(wtpLive.readWtpTelemetry(r).value,null);
+    assert.equal(wtpLive.readWtpMotorState(r,t),'PlcRun');
+    assert.equal(wtpLive.deriveWtpProcessActivity([r,t]).fieldDrives.some(d=>d.state==='Run'),false);
+    assert.equal(wtpLive.readWtpMotorState(r,{...t,value:1}),'Trip');
+    const lastDataTime = new Date(stamp.getTime()-360000);
+    assert.notEqual(wtpLive.readWtpMotorState({...r,lastDataTime},{...t,lastDataTime}),'PlcRun');
+    assert.notEqual(wtpLive.readWtpMotorState(r,{...t,mqttTopic:'other'}),'PlcRun');
+    assert.notEqual(wtpLive.readWtpMotorState({...r,plcRunInput:false},t),'PlcRun');
+    assert.notEqual(wtpLive.readWtpMotorState(r,undefined),'PlcRun');
+  }
+  assert.equal(row('WTP-AIR_BLOWER_RUN_FB').quality,'fault');
+  assert.equal(row('WTP-ROF-FB1').value,23.5882);
+  assert.equal(wtpLive.readWtpMotorState(asCloud('WTP-AIR_BLOWER_RUN_FB'),asCloud('WTP-AIR_BLOWER_TRIP_FB')),'Trip');
+  for (const edit of [
+    (a,b)=>delete b.pt3,(a,b)=>{b.ROF_SCALED=0.01},(a,b)=>{b.pt1='bad'},
+    (a,b)=>{b.PUMP2_PT=0},(a,b)=>{b.CWR_VALVE1_OPEN_FB=0},
+    (a,b)=>{a.RECYCLE_PUMP01_RUN_FB=0;b.RECYCLE_PUMP01_RUN_FB=1},
+    a=>{a.CWR_LT_SCALED=a.BACKWASH_LT_SCALED=0},
+    a=>{for(const k of Object.keys(a)) if(!k.endsWith('_FB')&&k!=='CWR_LT_SCALED')a[k]=0},
+  ]) {
+    assert.equal(sharedWtp.decodeWtpEquipment(recyclePacket(edit)).RECYCLE_PUMP01_RUN_FB,sharedWtp.WTP_MIXED_DIGITAL);
+  }
+  const off=sharedWtp.decodeWtpEquipment(recyclePacket(a=>{a.RECYCLE_PUMP01_RUN_FB=0}));
+  assert.equal(off.RECYCLE_PUMP01_RUN_FB,0);
+  assert.equal(off.RECYCLE_PUMP02_RUN_FB,sharedWtp.WTP_PLC_RUN_INPUT);
+});
+
 test('Browser MQTT clears a previous ON on mixed copies and recovers on the next valid packet', async () => {
   const sensors = load('src/config/shahpurSensors.ts').exports;
   const alarms = [];
@@ -1310,7 +1367,17 @@ test('Browser MQTT clears a previous ON on mixed copies and recovers on the next
     assert.equal(wtpLive.readWtpMotorState(...tags),state);
     if (a !== b) assert.equal(wtpLive.readWtpTelemetry(tags[0]).value,null);
   }
-  assert.equal(alarms.length,0);
+  for (const [payload,state] of [
+    [sharedWtp.decodeWtpEquipment(recyclePacket()),'PlcRun'],
+    [sharedWtp.decodeWtpEquipment(recyclePacket(a=>{a.RECYCLE_PUMP01_TRIP_FB=1})),'Trip'],
+    [sharedWtp.normalizeWtpFields([[run,1],[run,0],[trip,0]]),'Fault'],
+    [sharedWtp.decodeWtpEquipment(recyclePacket(a=>{a.RECYCLE_PUMP01_RUN_FB=0})),'Off'],
+  ]) {
+    await processMqttMessage({timestamp:new Date(),section:'wtp',topic:'site',payload});
+    assert.equal(wtpLive.readWtpMotorState(...tags),state);
+  }
+  // The packet also contains an independent, valid stopped sludge pump trip.
+  assert.deepEqual(alarms.map(a=>a.tagId), ['WTP-SLDP_PUMP_TRIP_FB']);
 });
 
 test('WTP checks digital aliases across banks, and preserves measured ROF including zero', () => {

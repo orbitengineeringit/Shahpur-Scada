@@ -3,6 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { type TagData, useScada } from '@/contexts/ScadaContext';
 import { normalizeTelemetryValue, TELEMETRY_LIVE_MS } from '@/lib/telemetryQuality';
 import { logError } from '@/lib/errorLogger';
+import { isRecycleRunTag } from '../../supabase/functions/_shared/wtpEquipment';
 
 export interface TelemetryRow {
   tag_id: string;
@@ -20,8 +21,11 @@ export function applyCloudReading(tag: TagData, row: TelemetryRow, now = Date.no
   const value = row.value === null ? null : normalizeTelemetryValue(row.value, tag);
   const fresh = now - at <= TELEMETRY_LIVE_MS;
   const fault = row.quality !== 'good' || value === null;
+  const plcRunInput = fresh && row.quality === 'plc_input' && row.value === 1 &&
+    tag.id === row.tag_id && isRecycleRunTag(row.tag_id);
   return {
-    ...tag, value: fresh && !fault ? (value ?? 0) : 0, status: !fresh ? 'disconnected' : fault ? 'fault' : 'connected',
+    ...tag, plcRunInput, value: plcRunInput ? NaN : fresh && !fault ? (value ?? 0) : 0,
+    status: !fresh ? 'disconnected' : fault ? 'fault' : 'connected',
     source: 'mqtt', mqttTopic: row.mqtt_topic, isActive: fresh && !fault,
     lastDataTime: new Date(at), timestamp: new Date(at),
   };
