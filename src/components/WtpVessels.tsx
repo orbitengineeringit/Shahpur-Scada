@@ -147,17 +147,17 @@ function Basin({ x, y, width, height, id, name, level = null, showDesignSection 
         <path d={`M0 0h${innerWidth}v7q-${innerWidth / 2} 4 -${innerWidth} 0z`}
           fill={sludge ? '#a68355' : raw ? '#e2c184' : '#6cdbed'}/>
         <rect width={innerWidth} height={innerHeight} fill={`url(#${id}vignette)`}/>
-        {fillHeight > 4 && <SurfaceWave width={innerWidth} tint={sludge || raw ? "#ffd787" : undefined}/>}
+        {active && fillHeight > 4 && <SurfaceWave width={innerWidth} tint={sludge || raw ? "#ffd787" : undefined}/>}
       </g>}
       {fillHeight > 0 && <g>
         {!sludge && <svg y={surfaceY} width={innerWidth} height={fillHeight} overflow="hidden">
-          <rect x="-67" width={innerWidth+134} height={Math.min(17,fillHeight)} fill={`url(#${id}caustics)`} opacity=".58" className="wtpv-caustics"/>
+          {active && <rect x="-67" width={innerWidth+134} height={Math.min(17,fillHeight)} fill={`url(#${id}caustics)`} opacity=".58" className="wtpv-caustics"/>}
           <rect width={innerWidth} height={Math.min(3,fillHeight)} fill={`url(#${id}meniscus)`}/>
           {active && fillHeight > 8 && <WaterBubbles width={innerWidth} depth={fillHeight}/>}
         </svg>}
-        <g className={active ? 'wtpv-current' : undefined} fill="none" stroke={sludge ? '#ddc599' : '#d9ffff'} strokeLinecap="round" opacity=".73">
+        {active && <g className="wtpv-current" fill="none" stroke={sludge ? '#ddc599' : '#d9ffff'} strokeLinecap="round" opacity=".73">
           {Array.from({ length: Math.ceil(innerWidth / 33) + 1 }, (_, i) => <path key={i} d={`M${i * 32 - 15} ${surfaceY + 4 + i % 3 * 2}q5 -3 12 0t12 0`}/>)}
-        </g>
+        </g>}
         {baffles === 0 && inflow && (sludge ? (
           <g data-process="sludge-sump-inlet">
             {[53,118].map(cx => <Current key={cx} d={`M${cx} -4V${surfaceY + 5}q2 6 12 7`} color="#eac590" width={2.6}/>)}
@@ -217,7 +217,7 @@ function Mixer({ id, state, rpm, inletFlow }: {
     <path d="M481 458Q525 470 571 458V575Q526 592 481 575Z" fill="#69878c"/>
     <path d="M481 495Q525 480 571 495V575Q525 589 481 575Z" fill={`url(#${id}mixed)`}/>
     <ellipse cx="526" cy="496" rx="45" ry="7" fill="#d0c684" stroke="#eee3ab"/>
-    <svg x="482" y="489" width="88" height="14" overflow="hidden"><g transform="translate(0 7)"><SurfaceWave width={88} tint="#fff0ac"/></g></svg>
+    {(active || inletFlow) && <svg x="482" y="489" width="88" height="14" overflow="hidden"><g transform="translate(0 7)"><SurfaceWave width={88} tint="#fff0ac"/></g></svg>}
     {active && <g transform="translate(526 496) scale(1 .19)" data-process="mixer-surface-vortex">
       <g className="wtpv-vortex">
         <path d="M-39 0A39 39 0 0 1 20 -33M38 -5A38 38 0 0 1 -14 35M-24 10A26 26 0 0 1 20 -17"
@@ -267,8 +267,8 @@ export function WtpMixerArtwork({ state, rpm }: { state: WtpPumpState; rpm: numb
   </svg>;
 }
 
-function Clarifier({ id, state, rpm, inletFlow, flowRate }: {
-  id: string; state: WtpPumpState; rpm: number | null; inletFlow: boolean; flowRate: number | null;
+function Clarifier({ id, state, rpm, inletFlow, overflow, flowRate }: {
+  id: string; state: WtpPumpState; rpm: number | null; inletFlow: boolean; overflow: boolean; flowRate: number | null;
 }) {
   const active = state === 'Run' && rpm !== 0;
   return <g data-vessel="Clariflocculator" data-state={state} data-active={active} style={vesselMotion(flowRate, rpm, true)}>
@@ -280,9 +280,9 @@ function Clarifier({ id, state, rpm, inletFlow, flowRate }: {
     <ellipse cx="839" cy="451" rx="203" ry="49" fill={`url(#${id}surface)`} stroke="#738b8b" strokeWidth="6"/>
     <clipPath id={id+'round-water'}><ellipse cx="839" cy="451" rx="200" ry="45"/></clipPath>
     <g clipPath={`url(#${id}round-water)`}>
-      <rect x="565" y="402" width="540" height="98" fill={`url(#${id}caustics)`} opacity=".44" className={inletFlow ? 'wtpv-caustics' : undefined}/>
+      <rect x="565" y="402" width="540" height="98" fill={`url(#${id}caustics)`} opacity=".44" className={inletFlow || active ? 'wtpv-caustics' : undefined}/>
       <ellipse cx="839" cy="451" rx="202" ry="46" fill={`url(#${id}vignette)`}/>
-      {inletFlow && <g data-process="clarifier-overflow">
+      {overflow && <g data-process="clarifier-overflow">
         {[0, 1, 2].map(index => <g key={index} transform="translate(839 451)">
           <ellipse className="wtpv-clarifier-ripple" rx="174" ry="38" fill="none"
             stroke="#bdffed" strokeWidth="2.1" opacity=".43" style={{ animationDelay: `-${index * 2}s` }}/>
@@ -318,7 +318,7 @@ function Clarifier({ id, state, rpm, inletFlow, flowRate }: {
     <path d="M642 463Q840 526 1037 464V537Q986 571 899 574L861 615H822L783 574Q674 571 642 538Z" fill={`url(#${id}glass)`}/>
     <path d="M636 452Q641 494 836 502Q1027 501 1041 455" fill="none" stroke={`url(#${id}steel)`} strokeWidth="9"/>
     <path d="M649 463Q715 499 840 498Q960 496 1027 462" fill="none" stroke="#cedcdb" strokeWidth="2.9" strokeDasharray="3 4" opacity=".82"/>
-    {inletFlow && <g data-process="clarifier-weir">
+    {overflow && <g data-process="clarifier-weir">
       <Current d="M651 467Q720 502 840 503Q959 501 1028 465" color="#d5fff3" width={2.2}/>
       {[[684,480],[726,492],[770,499],[814,502],[860,502],[906,498],[950,491],[994,478]].map(([x, y], index) =>
         <path key={x} className="wtpv-weir-trickle" d={`M${x} ${y}q1 3 0 7`} stroke="#b5fff3" strokeWidth="1.5"
@@ -348,11 +348,11 @@ function Filter({ y, id, number, mode, flow, washFlow }: {
     {[16,169].map(x => <g key={x} transform={`translate(${x} 18)`}>
       <rect width="139" height="98" fill="#627979"/>
       <rect y="7" width="139" height="91" fill={`url(#${id}liquid)`}/>
-      <svg y="7" width="139" height={sandTop - 7} overflow="hidden">
+      {active && <svg y="7" width="139" height={sandTop - 7} overflow="hidden">
         <g transform="translate(0 4)"><SurfaceWave width={139}/></g>
         <rect x="-67" width="273" height="12" fill={`url(#${id}caustics)`} opacity=".6"
           className="wtpv-caustics"/>
-      </svg>
+      </svg>}
       <path className={active ? 'wtpv-filter-flow' : undefined} d="M1 12q13 -4 27 0t28 0t28 0t28 0t26 0"
         fill="none" stroke="#cafffc" strokeDasharray="14 5"/>
       <rect y={sandTop} width="139" height={66 - sandTop} fill={`url(#${id}sand)`} opacity={backwashing ? '.7' : '1'}/>
@@ -399,10 +399,10 @@ export default memo(function WtpVessels({ activity, clearLevel, filtering }: {
   activity: WtpProcessActivity; clearLevel: number | null;
 }) {
   const { driveStates, rates, rpm } = activity;
-  const inletFlow = activity.inletFlow ?? filtering;
+  const inletFlow = activity.inletFlow === true;
   const sludgeFlow = activity.sludgeFlow === true && activity.valves.sludge !== false;
-  const contactFlow = activity.contactFlow ?? filtering;
-  const clearInflow = activity.clearInflow ?? contactFlow;
+  const contactFlow = activity.contactFlow === true;
+  const clearInflow = activity.clearInflow === true;
   const clearOutflow = activity.outletFlow === true;
   const id = useId() + '-v-';
   return <g aria-hidden="true" className="wtpv-materials">
@@ -410,7 +410,8 @@ export default memo(function WtpVessels({ activity, clearLevel, filtering }: {
     <Basin id={id} name="Raw water channel" x={82} y={484} width={315} height={113} showDesignSection
       inflow={inletFlow} outflow={inletFlow} rate={rates.inlet} inletHeight={22} outletHeight={18}/>
     <Mixer id={id} state={driveStates.mixer} rpm={rpm.mixer} inletFlow={inletFlow}/>
-    <Clarifier id={id} state={driveStates.clarifier} rpm={rpm.clarifier} inletFlow={inletFlow} flowRate={rates.inlet}/>
+    <Clarifier id={id} state={driveStates.clarifier} rpm={rpm.clarifier} inletFlow={inletFlow}
+      overflow={inletFlow && filtering} flowRate={rates.inlet}/>
     {activity.filters.map((mode, i) => (
       <Filter key={i} id={id} y={i === 0 ? 353 : 524} number={i + 1} mode={mode}
         flow={rates.filterBed[i]} washFlow={rates.backwash[i]}/>
