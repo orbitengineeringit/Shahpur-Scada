@@ -439,6 +439,11 @@
 }
 
 .wtp-measurements-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .1rem .4rem;
   font-size: .82rem;
   font-weight: 750;
   line-height: 1.2;
@@ -489,7 +494,6 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .wtp-motion-toggle { display: inline-flex; }
-  .wtp-air-pulses { animation: wtp-pipe-motion 1.2s linear infinite; }
   .wtp-flow-beads, .wtp-flow-streak {
     animation: wtp-pipe-motion var(--wtp-flow-period, 1.36s) linear infinite;
   }

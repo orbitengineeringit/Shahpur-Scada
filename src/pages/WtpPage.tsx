@@ -75,27 +75,28 @@ function motorArtworkKind(runKey: string) {
 }
 
 const WtpPage: React.FC = () => {
-  const { wtpTags } = useScada();
+  const { wtpTags, intakeTags } = useScada();
   const navigate = useNavigate();
   const [viewMode, setViewMode] = useState<'cards' | 'process'>('process');
 
   const [paused, setPaused] = useState(false);
   const [quality, setQuality] = useState('');
-  // Keep the headline and equipment states in sync when incoming signals age out.
+  // Intake can time out independently while the WTP PLC keeps publishing.
+  const processTags = useMemo(() => [...wtpTags, ...intakeTags], [wtpTags, intakeTags]);
   useEffect(() => {
-    const refresh = () => setQuality(wtpTags.map(tag => getTagConnection(tag)).join(','));
+    const refresh = () => setQuality(processTags.map(tag => getTagConnection(tag)).join(','));
     refresh();
     const timer = window.setInterval(refresh, 1000);
     return () => window.clearInterval(timer);
-  }, [wtpTags]);
+  }, [processTags]);
   const liveSignalCount = wtpTags.filter(tag => tag.source === 'mqtt' && readWtpTelemetry(tag).value !== null).length;
 
   const tagsById = useMemo(() => new Map(wtpTags.map(tag => [tag.id, tag])), [wtpTags]);
   const live = useMemo(() => ({
     quality,
-    activity: deriveWtpProcessActivity(wtpTags),
+    activity: deriveWtpProcessActivity(processTags),
     readings: new Map(processReadouts.map(({ id }) => [id, readWtpTelemetry(tagsById.get(id))])),
-  }), [wtpTags, tagsById, quality]);
+  }), [processTags, tagsById, quality]);
 
   const renderSensorCard = useCallback((id: string) => {
     const sensor = sensorMap.get(id);

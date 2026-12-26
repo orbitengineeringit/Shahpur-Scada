@@ -136,7 +136,8 @@ test('WTP measured flow never implies unmonitored equipment or a backwash phase'
     wtpReading('WTP-LT-BW', 60),
   ];
   const view = wtpLive.deriveWtpProcessActivity(samples);
-  assert.deepEqual(Array.from(view.filters), ['filter', null]);
+  assert.deepEqual(Array.from(view.filters), [null, null]);
+  assert.equal(view.rates.filterBed[0], 42);
   assert.deepEqual(Array.from(view.pumpStates), ['No data', 'No data', 'No data']);
   assert.equal(view.outletFlow, true);
   assert.equal(view.inletFlow, null);
@@ -149,18 +150,80 @@ test('WTP measured flow never implies unmonitored equipment or a backwash phase'
 
 test('WTP filter readings require fresh valid flow and do not imply inlet flow', () => {
   const flow = wtpReading('WTP-ROF-FB1', 42);
+  const supply = [wtpReading('INT-Flow-OUT', 90), wtpReading('INT-Pump1', 1)];
   const derive = wtpLive.deriveWtpProcessActivity;
   for (const unsuitable of [
     { value: 0 }, { status: 'fault' }, { source: 'simulated' },
     { lastDataTime: new Date(Date.now() - 6 * 60000) },
   ]) {
-    assert.equal(derive([{ ...flow, ...unsuitable }]).filters[0], null);
+    assert.equal(derive([...supply, { ...flow, ...unsuitable }]).filters[0], null);
   }
   assert.equal(derive([flow, wtpReading('phase', 1)], {
     filters: [{ phase: { tag: 'phase', values: { 1: 'backwash' } } }],
   }).inletFlow, null);
   const metered = derive([flow, wtpReading('inlet-meter', 0)], { inletFlow: 'inlet-meter' });
   assert.equal(metered.inletFlow, false);
+});
+
+test('WTP raw feed needs both fresh intake discharge and a running pump, independently of ROF', () => {
+  const derive = wtpLive.deriveWtpProcessActivity;
+  const filter = wtpReading('WTP-ROF-FB1', 40.50);
+  const pumping = wtpReading('INT-Pump2', 1);
+  const discharge = wtpReading('INT-Flow-OUT', 99.64);
+  const expired = new Date(Date.now() - 6 * 60000);
+  const pressure = wtpReading('INT-PT1', 4);
+  for (const intake of [
+    [], [pumping], [discharge], [pumping, wtpReading('INT-Flow-IN', 125)],
+    [pumping, { ...discharge, value: 0 }], [pumping, { ...discharge, value: -10 }],
+    [pumping, { ...discharge, lastDataTime: expired }], [pumping, { ...discharge, status: 'fault' }],
+    [discharge, { ...pumping, lastDataTime: expired }], [discharge, { ...pumping, source: 'simulated' }],
+    [discharge, wtpReading('INT-Pump1', 0), wtpReading('INT-Pump2', 0)],
+  ]) {
+    const view = derive([...intake, pressure, filter, wtpReading('WTP-Flow-OUT', 14)]);
+    assert.notEqual(view.inletFlow, true);
+    assert.equal(view.filters[0], null);
+    assert.equal(view.rates.filterBed[0], 40.50);
+    assert.equal(view.contactFlow, false);
+    assert.equal(view.clearInflow, false);
+    assert.equal(view.outletFlow, true);
+  }
+  const active = derive([discharge, pumping, filter, wtpReading('WTP-Flow-OUT', 0)]);
+  assert.equal(active.inletFlow, true);
+  assert.deepEqual(Array.from(active.filters), ['filter', null]);
+  assert.equal(active.contactFlow, true);
+  assert.equal(active.clearInflow, true);
+  assert.equal(active.outletFlow, false);
+  assert.equal(derive([discharge, pumping, filter], { contactFlow: 'missing-meter' }).clearInflow, null);
+  assert.equal(derive([discharge, pumping, filter, wtpReading('closed', 0)], {
+    filters: [{ outletOpen: 'closed' }],
+  }).contactFlow, false);
+});
+
+test('WTP rendered pipes and vessels stay still with intake off despite positive ROF and auxiliary RUN bits', () => {
+  const React = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const vessels = load('src/components/WtpVessels.tsx', { './WtpVessels.css': {} }, { React }).exports;
+  const common = { '@/lib/wtpProcessActivity': wtpLive, './WtpVessels': vessels };
+  const machinery = load('src/components/WtpMachinery.tsx', { ...common, './WtpMachinery.css': {} }, { React }).exports;
+  const drawing = load('src/components/WtpPlantDrawing.tsx', { ...common, './WtpMachinery': machinery }, { React }).exports;
+  const render = (intake, pump, outlet) => renderToStaticMarkup(React.createElement(drawing.default, {
+    clearLevel: 13.20, backwashLevel: 33.65, pressure1: 0, pressure2: 0, headerPressure: null, inletTurbidity: 10,
+    activity: wtpLive.deriveWtpProcessActivity([
+      wtpReading('INT-Pump1', pump), wtpReading('INT-Pump2', 0), wtpReading('INT-Flow-OUT', intake),
+      wtpReading('WTP-ROF-FB1', 40.50), wtpReading('WTP-Flow-OUT', outlet),
+      wtpReading('WTP-RECYCLE_PUMP01_RUN_FB', 1), wtpReading('WTP-AIR_BLOWER_RUN_FB', 1),
+    ]),
+  }));
+  const idle = render(0, 0, 0);
+  assert.doesNotMatch(idle, /data-flowing="true"|wtp-pipe-motion|wtpv-caustics|data-process="(inlet-jet|mixer-through-flow|downflow-and-underdrain|baffled-contact-flow|clarifier-overflow)"/);
+  const outletOnly = render(0, 0, 30);
+  assert.match(outletOnly, /data-route="treated-water-outlet"[^>]+data-flowing="true"/);
+  assert.doesNotMatch(outletOnly, /data-route="raw-inlet"[^>]+data-flowing="true"/);
+  const feeding = render(100, 1, 0);
+  for (const route of ['raw-inlet', 'mixer-to-clarifier', 'filter-1-feed', 'contact-inlet', 'contact-to-clearwell']) {
+    assert.ok(new RegExp(`data-route="${route}"[^>]+data-flowing="true"`).test(feeding), route);
+  }
+  assert.match(feeding, /data-process="clarifier-overflow"/);
 });
 
 test('WTP sludge and chlorine motors do not imply fluid flow', () => {

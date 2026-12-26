@@ -78,6 +78,8 @@ export type WtpProcessActivity = {
   fieldValves: WtpValveFeedback[];
   fieldDrives: { name: string; state: WtpPumpState }[];
   filters: Pair<WtpFilterMode | null>;
+  filterFeeds: Pair<boolean>;
+  filterOutlets: Pair<boolean>;
   inletFlow: Feedback;
   outletFlow: Feedback;
   clearInflow: Feedback;
@@ -249,6 +251,12 @@ export function deriveWtpProcessActivity(tags: readonly TagData[], mapping: WtpP
   }
 
   const transferMapping = three(i => ({ ...transferPumpTags[i], ...mapping.transferPumps?.[i] }));
+  // No dedicated WTP inlet tag is mapped. Require fresh discharge at the
+  // pumping station AND a running intake pump. ROF is local to the filter bed.
+  const inlet = value(mapping.inletFlow ?? 'INT-Flow-OUT');
+  const discharge = hasFlow(inlet);
+  const intakeRunning = bit('INT-Pump1') === true || bit('INT-Pump2') === true;
+  const inletFlow = discharge === true && !mapping.inletFlow && !intakeRunning ? null : discharge;
   const filterFlow = two(i => value(mapping.filters?.[i]?.flow ?? (i === 0 ? 'WTP-ROF-FB1' : undefined)));
   const valves = {
     filterInlet: two(i => bit(mapping.filters?.[i]?.inletOpen)),
@@ -258,15 +266,19 @@ export function deriveWtpProcessActivity(tags: readonly TagData[], mapping: WtpP
     bypass: bit(mapping.bypassOpen),
     sludge: bit(mapping.sludgeOpen),
   };
+  const forwardFlow = two(i => inletFlow === true && hasFlow(filterFlow[i]) === true && valves.filterInlet[i] !== false);
   const filters = two(i => {
     const phase = mapping.filters?.[i]?.phase;
     if (phase) {
       const code = value(phase.tag);
       return code === null ? null : phase.values[code] ?? null;
     }
-    // Flow can show filtration on the measured bed. Zero flow alone cannot identify the phase.
-    return hasFlow(filterFlow[i]) && valves.filterInlet[i] !== false ? 'filter' : null;
+    // A positive ROF can persist long after intake stops. Keep its measured
+    // value, but don't infer an active treatment route from that value alone.
+    return forwardFlow[i] ? 'filter' : null;
   });
+  const filterFeeds = two(i => forwardFlow[i] && (filters[i] === 'filter' || filters[i] === 'rinse'));
+  const filterOutlets = two(i => filterFeeds[i] && filters[i] === 'filter' && valves.filterOutlet[i] !== false);
   const driveStates = {
     mixer: driveState(mapping.mixer ?? plcDrive('FLASH_MIXER')),
     clarifier: driveState(mapping.clarifier),
@@ -278,7 +290,7 @@ export function deriveWtpProcessActivity(tags: readonly TagData[], mapping: WtpP
     blowers: two(i => driveState(mapping.blowers?.[i])),
   };
   const rates = {
-    inlet: value(mapping.inletFlow),
+    inlet,
     outlet: value(mapping.outletFlow ?? 'WTP-Flow-OUT'),
     clearInflow: value(mapping.clearInflow),
     contact: value(mapping.contactFlow),
@@ -295,15 +307,21 @@ export function deriveWtpProcessActivity(tags: readonly TagData[], mapping: WtpP
   const pumpStates = three(i => driveState(transferMapping[i]));
   const transferRpm = three(i => rpm(transferMapping[i]));
   const outletFlow = hasFlow(rates.outlet);
+  // A mapped meter takes precedence even if it has gone stale. Rinse and
+  // backwash must never supply inferred flow to the drinking water route.
+  const contactFlow = mapping.contactFlow ? hasFlow(rates.contact) : filterOutlets.some(Boolean);
+  const clearInflow = mapping.clearInflow ? hasFlow(rates.clearInflow) : contactFlow;
 
   return {
     fieldValves: [1,2,3,4,5,6,7].map(fieldValve),
     fieldDrives: reportedDrives,
     filters,
-    inletFlow: hasFlow(rates.inlet),
+    filterFeeds,
+    filterOutlets,
+    inletFlow,
     outletFlow,
-    clearInflow: hasFlow(rates.clearInflow),
-    contactFlow: hasFlow(rates.contact),
+    clearInflow,
+    contactFlow,
     bypassFlow: hasFlow(rates.bypass),
     sludgeFlow: hasFlow(rates.sludge),
     chlorineFeeding: hasFlow(rates.chlorine),

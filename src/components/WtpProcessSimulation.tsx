@@ -163,6 +163,9 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
   const inletTurbidity = read('inletTurbidity');
   const inletPh = read('inletPh');
   const filterFlow = read('filterFlow');
+  const intakeDischarge = activity.rates.inlet;
+  const intakeStopped = intakeDischarge === 0;
+  const checkFilter = intakeStopped && (filterFlow.value ?? 0) > 0 && activity.filters[0] === null;
   const filterHead1 = read('filterHead1');
   const filterHead2 = read('filterHead2');
   const backwashLevel = read('backwashLevel');
@@ -217,14 +220,16 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
             <MapReading label="Inlet pH" reading={inletPh} decimals={2} />
             <MapReading label="Inlet turbidity" reading={inletTurbidity} />
           </MapLabel>}
-          <MapLabel x={89} y={467}>1 · Raw Water Inlet</MapLabel>
+          <MapLabel x={89} y={467} active={activity.inletFlow === true}>
+            {intakeStopped ? '1 · No intake flow' : '1 · Raw Water Inlet'}
+          </MapLabel>
           <MapLabel x={241} y={578}>Raw Water Channel</MapLabel>
           <DeviceLabel x={528} y={615} name="2 · Flash Mixer" state={activity.driveStates.mixer} />
           <DeviceLabel x={854} y={650} name="3 · Clariflocculator" state={activity.driveStates.clarifier} />
 
           {activity.filters.map((filter, index) => (
             <MapLabel key={index} x={1405} y={index === 0 ? 351 : 530} active={filter !== null && filter !== 'idle'}>
-              4 · Filter 0{index + 1}{filter ? ' · ' + filterModeLabel[filter] : ''}
+              4 · Filter 0{index + 1}{filter ? ' · ' + filterModeLabel[filter] : index === 0 && checkFilter ? ' · Check ROF' : ''}
             </MapLabel>
           ))}
           {(filterFlow.value !== null || filterHead1.value !== null) && <MapLabel x={1405} y={471} kind="readout">
@@ -263,7 +268,10 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
         </div>
       </div>
       <aside className="wtp-process-measurements" aria-label="Water measurements and valve feedback">
-        <h3 className="wtp-measurements-heading">Water readings</h3>
+        <h3 className="wtp-measurements-heading">
+          Intake discharge
+          <strong>{intakeDischarge === null ? '—' : `${format(intakeDischarge, 2)} m³/hr`}</strong>
+        </h3>
         <dl className="wtp-outlet-readings" aria-label="Water measurements">
           {[...waterReadouts.filter(alwaysShown), ...waterReadouts.filter(entry => !alwaysShown(entry))].map(entry => {
             const reading = readings.get(entry.id);
@@ -286,7 +294,11 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
           <strong>Treatment path</strong>
           <span>Raw water → Mixing</span><span>Clarification → Filters</span>
           <span>Filtered water → Chlorination</span><span>Clear water → ESR</span>
-          <small>Pipe motion follows filter and outlet flow. Colours indicate stages.</small>
+          <small>{checkFilter
+            ? 'Intake flow is zero. Filter 1 still reports flow. Check the ROF signal.'
+            : activity.inletFlow === null
+              ? 'Inlet motion needs fresh intake flow and pump feedback.'
+              : 'Inlet, filter and outlet flow are checked separately.'}</small>
         </div>
       </aside>
     </section>

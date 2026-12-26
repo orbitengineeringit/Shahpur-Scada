@@ -193,7 +193,7 @@ function BackwashTank({ level, draining }: { level: number | null; draining?: bo
       <g clipPath={`url(#${windowClip})`}>
         <g className="wtp-liquid-level" style={{ transform: `translateY(${height ? 251 - height : 255}px)` }}>
           <rect x="1023" width="108" height="137" fill="url(#wtp-mach-water)" />
-          {height > 4 && <g transform="translate(1023 0)"><SurfaceWave width={108}/></g>}
+          {draining && height > 4 && <g transform="translate(1023 0)"><SurfaceWave width={108}/></g>}
         </g>
       </g>
       {draining && height > 1 && <>
