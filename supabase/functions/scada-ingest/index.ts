@@ -1,7 +1,7 @@
 /// <reference path="./deno.d.ts" />
 // deno-lint-ignore no-import-prefix
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, resolveWtpMotorFeedback, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
+import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, resolveWtpMotorFeedback, WTP_MIXED_DIGITAL, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
 import { engineeringNumber, intakeTotalizer, validateMeasurement } from '../_shared/measurement.ts';
 import { mergePacketFields, parsePayload } from '../_shared/rtuPayload.ts';
 import { completeAnalogEvidence } from '../_shared/scadaAlertEvidence.ts';
@@ -393,7 +393,11 @@ function mapReadings(msg: ParsedMessage, alertReadings?: AlertReadings) {
 
   for (const [sensor, value] of bySensor) {
     if (rows.has(sensor.id)) continue;
-    if (alertReadings) alertReadings[sensor.id] = Number.isFinite(value) ? value : null;
+    // Contradictory bit copies invalidate telemetry_latest below. They aren't
+    // evidence of a broken wire and must not disable analog freeze detection.
+    if (alertReadings && !(msg.section === 'wtp' && msg.payload[sensor.mqttKey] === WTP_MIXED_DIGITAL)) {
+      alertReadings[sensor.id] = Number.isFinite(value) ? value : null;
+    }
     const normalized = validateMeasurement(value, sensor);
     rows.set(sensor.id, {tag_id:sensor.id, section:sensor.section, value:normalized,
       quality:normalized === null ? 'fault' : 'good', received_at:msg.timestamp.toISOString(), mqtt_topic:msg.topic});
