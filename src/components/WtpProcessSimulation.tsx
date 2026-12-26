@@ -59,7 +59,8 @@ const levelFraction = (value: number) => Math.max(0, Math.min(100, value)) / 100
 export function WtpDriveStatus({ state }: { state: WtpPumpState }) {
   if (state !== 'Run' && state !== 'Off' && state !== 'Trip') return null;
   const tone = state === 'Trip' ? 'alarm' : state === 'Run' ? 'running' : 'neutral';
-  return <strong className="wtp-device-status" data-tone={tone}>{state === 'Run' ? 'ON' : state.toUpperCase()}</strong>;
+  return <strong className="wtp-device-status" data-tone={tone}
+    title={state === 'Trip' ? 'PLC trip input active' : undefined}>{state === 'Run' ? 'ON' : state.toUpperCase()}</strong>;
 }
 
 function DeviceLabel({ x, y, name, state, pressure }: {
@@ -165,7 +166,7 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
   const filterFlow = read('filterFlow');
   const intakeDischarge = activity.rates.inlet;
   const intakeStopped = intakeDischarge === 0;
-  const checkFilter = intakeStopped && (filterFlow.value ?? 0) > 0 && activity.filters[0] === null;
+  const checkFilter = activity.checkFilterFlow;
   const filterHead1 = read('filterHead1');
   const filterHead2 = read('filterHead2');
   const backwashLevel = read('backwashLevel');
@@ -294,7 +295,7 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
           <strong>Treatment path</strong>
           <span>Raw water → Mixing</span><span>Clarification → Filters</span>
           <span>Filtered water → Chlorination</span><span>Clear water → ESR</span>
-          <small>{checkFilter
+          <small>{checkFilter && intakeStopped
             ? 'Intake flow is zero. Filter 1 still reports flow. Check the ROF signal.'
             : activity.inletFlow === null
               ? 'Inlet motion needs fresh intake flow and pump feedback.'

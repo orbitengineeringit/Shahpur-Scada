@@ -16,6 +16,7 @@ import { CalendarIcon, Loader2, TrendingUp, History, RefreshCw, Activity, BarCha
 import { cn } from '@/lib/utils';
 import { logError } from '@/lib/errorLogger';
 import { historianDayWindows, readArchivePage, resolveHistorianDates } from '@/lib/historianArchiveClient';
+import { historyDriveBit, historyDriveTripTag, resolveHistoryDriveStatuses, type FeedbackReading, type HistoricalDriveStatus } from '@/lib/wtpHistoryFeedback';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
   LineChart,
@@ -46,16 +47,39 @@ interface SensorTrendModalProps {
   digital?: boolean;
 }
 
+type TrendDotProps = { cx?: number; cy?: number; payload?: TrendDataPoint };
+type TrendTooltipProps = {
+  active?: boolean;
+  label?: string;
+  payload?: { name?: string; color?: string; value?: number; payload?: TrendDataPoint }[];
+};
+
 interface TrendDataPoint {
   timestamp: string;
   value: number;
   time: string;
+  driveStatus?: HistoricalDriveStatus;
   min?: number;
   max?: number;
   avg?: number;
   roc?: number;
   zone?: 'critical-high' | 'high' | 'normal' | 'low' | 'critical-low';
   zoneColor?: string;
+}
+
+const feedbackColors = {
+  ON: 'hsl(148, 72%, 35%)', OFF: 'hsl(215, 20%, 55%)',
+  TRIP: 'hsl(0, 75%, 55%)',
+};
+
+function formatTrendRows(rows: FeedbackReading[], tagId: string, timeFormat: string): TrendDataPoint[] {
+  const statuses = historyDriveTripTag(tagId) ? resolveHistoryDriveStatuses(rows) : undefined;
+  return rows.filter(row => row.tag_id === tagId && row.value != null).map(row => ({
+    timestamp: row.timestamp,
+    value: Number(row.value),
+    time: format(new Date(row.timestamp), timeFormat),
+    driveStatus: statuses?.get(row),
+  }));
 }
 
 // Color zones for value ranges
@@ -116,9 +140,23 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
   const [timeRange, setTimeRange] = useState<string>('1h');
   const realtimeIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const MAX_REALTIME_POINTS = 60;
+  const driveBit = historyDriveBit(tagId);
+  const trendTags = useMemo(() => {
+    const trip = historyDriveTripTag(tagId);
+    return trip ? [tagId, trip] : [tagId];
+  }, [tagId]);
+  const trendQuery = useCallback(() => {
+    const source = supabase.from('historian_logs');
+    return trendTags.length > 1
+      ? source.select('timestamp, value, tag_id, received_at, mqtt_topic')
+      : source.select('timestamp, value, tag_id');
+  }, [trendTags]);
 
   const processedData = useMemo(() => {
     const rawData = activeTab === 'realtime' ? realtimeData : historicalData;
+    if (driveBit) return rawData.map(point => ({
+      ...point, zoneColor: point.driveStatus ? feedbackColors[point.driveStatus] : 'hsl(var(--primary))',
+    }));
     if (rawData.length < 2) return rawData;
     return rawData.map((point, index, arr) => {
       const windowSize = Math.min(10, index + 1);
@@ -138,32 +176,26 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
         roc: parseFloat(roc.toFixed(4)),
       };
     });
-  }, [realtimeData, historicalData, activeTab, highSetpoint, lowSetpoint]);
+  }, [realtimeData, historicalData, activeTab, highSetpoint, lowSetpoint, driveBit]);
 
   const fetchRealtimeData = useCallback(async () => {
     try {
       const hoursBack = timeRange === '1h' ? 1 : timeRange === '6h' ? 6 : 24;
       const startTime = subHours(new Date(), hoursBack).toISOString();
-      const { data, error } = await supabase
-        .from('historian_logs')
-        .select('timestamp, value')
-        .eq('tag_id', tagId)
+      const { data, error } = await trendQuery()
+        .in('tag_id', trendTags)
         .not('value', 'is', null)
         .eq('section', section)
         .gte('timestamp', startTime)
         .order('timestamp', { ascending: false })
-        .limit(MAX_REALTIME_POINTS);
+        .limit(MAX_REALTIME_POINTS * trendTags.length);
       if (error) { logError('SensorTrend.fetchRealtime', error); return; }
       if (data) {
-        const formattedData: TrendDataPoint[] = data.slice().reverse().map((item) => ({
-          timestamp: item.timestamp,
-          value: Number(item.value),
-          time: format(new Date(item.timestamp), 'HH:mm:ss'),
-        }));
+        const formattedData = formatTrendRows(data.slice().reverse(), tagId, 'HH:mm:ss');
         setRealtimeData(formattedData.slice(-MAX_REALTIME_POINTS));
       }
     } catch (error) { logError('SensorTrend.fetchRealtime', error); }
-  }, [tagId, section, timeRange]);
+  }, [tagId, section, timeRange, trendTags, trendQuery]);
 
   const fetchHistoricalData = useCallback(async () => {
     historicalRequest.current?.abort();
@@ -176,12 +208,12 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
       const endTime = new Date(endOfDay(dateRange.to).getTime() + 1).toISOString();
       const windows = await resolveHistorianDates(startTime, endTime, controller.signal);
       const PAGE_SIZE = 1000;
-      const allData: { timestamp: string; value: number | null }[] = [];
+      const allData: FeedbackReading[] = [];
       for (const range of windows) {
         if (range.archived) {
           for (const window of historianDayWindows(range, true)) {
             for (let offset = 0; ; offset += PAGE_SIZE) {
-              const result = await readArchivePage({ ...window, tagIds: [tagId], sections: [section],
+              const result = await readArchivePage({ ...window, tagIds: trendTags, sections: [section],
                 ascending: true, offset, limit: PAGE_SIZE }, controller.signal);
               allData.push(...result.rows);
               if (offset + result.rows.length >= result.count) break;
@@ -191,8 +223,8 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
           continue;
         }
         for (let offset = 0; ; offset += PAGE_SIZE) {
-          const { data, error } = await supabase.from('historian_logs').select('timestamp, value')
-            .eq('tag_id', tagId).eq('section', section).not('value', 'is', null)
+          const { data, error } = await trendQuery()
+            .in('tag_id', trendTags).eq('section', section).not('value', 'is', null)
             .gte('timestamp', range.start).lt('timestamp', range.end)
             .order('timestamp', { ascending: true }).order('id', { ascending: true })
             .range(offset, offset + PAGE_SIZE - 1).abortSignal(controller.signal);
@@ -202,11 +234,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
         }
       }
       if (!controller.signal.aborted) {
-        setHistoricalData(allData.filter(item => item.value !== null).map(item => ({
-          timestamp: item.timestamp,
-          value: Number(item.value),
-          time: format(new Date(item.timestamp), 'MMM dd HH:mm'),
-        })));
+        setHistoricalData(formatTrendRows(allData, tagId, 'MMM dd HH:mm'));
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -217,7 +245,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
     } finally {
       if (historicalRequest.current === controller) setIsLoading(false);
     }
-  }, [tagId, section, dateRange]);
+  }, [tagId, section, dateRange, trendTags, trendQuery]);
 
   useEffect(() => {
     if (open && activeTab === 'realtime') {
@@ -233,13 +261,13 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
   }, [open, activeTab, fetchHistoricalData]);
 
   useEffect(() => {
-    if (open && activeTab === 'realtime' && currentValue !== undefined) {
+    if (open && activeTab === 'realtime' && currentValue !== undefined && !driveBit) {
       setRealtimeData((prev) => {
         const newPoint: TrendDataPoint = { timestamp: new Date().toISOString(), value: currentValue, time: format(new Date(), 'HH:mm:ss') };
         return [...prev, newPoint].slice(-MAX_REALTIME_POINTS);
       });
     }
-  }, [open, activeTab, currentValue]);
+  }, [open, activeTab, currentValue, driveBit]);
 
   const yDomain = useMemo(() => {
     const values = processedData.map((d) => d.value);
@@ -254,18 +282,18 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
   }, [processedData, highSetpoint, lowSetpoint]);
 
   // Color-coded dot renderer
-  const renderColorDot = (props: any) => {
+  const renderColorDot = (props: TrendDotProps) => {
     const { cx, cy, payload } = props;
     if (!cx || !cy) return null;
     const color = payload?.zoneColor || 'hsl(var(--primary))';
     return <circle cx={cx} cy={cy} r={3.5} fill={color} stroke="hsl(var(--background))" strokeWidth={1.5} />;
   };
 
-  const CustomTooltip = ({ active, payload, label: tooltipLabel }: any) => {
+  const CustomTooltip = ({ active, payload, label: tooltipLabel }: TrendTooltipProps) => {
     if (!active || !payload || !payload.length) return null;
     const dataPoint = payload[0]?.payload;
     const savedTimestamp = activeTab === 'historical' ? dataPoint?.timestamp : undefined;
-    const zoneName = dataPoint?.zone ? ZONE_LABELS[dataPoint.zone as keyof typeof ZONE_LABELS] : '';
+    const zoneName = dataPoint?.driveStatus ?? (dataPoint?.zone ? ZONE_LABELS[dataPoint.zone as keyof typeof ZONE_LABELS] : '');
     const zoneColor = dataPoint?.zoneColor || 'hsl(var(--primary))';
     
     return (
@@ -279,7 +307,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
             <span className="text-[10px] font-semibold" style={{ color: zoneColor }}>{zoneName}</span>
           </div>
         )}
-        {payload.map((entry: any, index: number) => (
+        {payload.map((entry, index) => (
           <div key={index} className="flex items-center gap-1.5 text-xs py-0.5">
             <div className="w-2 h-2 rounded-full ring-1 ring-background shrink-0" style={{ backgroundColor: entry.color || zoneColor }} />
             <span className="text-muted-foreground text-[10px] truncate">{entry.name}:</span>
@@ -331,7 +359,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
 
     const gradientId = `trend-multicolor-${activeTrend}`;
 
-    switch (activeTrend) {
+    switch (driveBit ? 'value' : activeTrend) {
       case 'value':
         return (
           <ResponsiveContainer width="100%" height="100%">
@@ -369,7 +397,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
               <Area
                 type={digital ? 'stepAfter' : 'linear'}
                 dataKey="value"
-                name="Value"
+                name={driveBit ? `${driveBit} bit` : 'Value'}
                 stroke={`url(#${gradientId})`}
                 strokeWidth={2.5}
                 fill={`url(#${gradientId}-fill)`}
@@ -412,7 +440,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
           </ResponsiveContainer>
         );
 
-      case 'roc':
+      case 'roc': {
         // Rate of Change: bar chart showing positive (green) and negative (red) changes
         const rocValues = processedData.map(d => d.roc || 0);
         const maxRoc = Math.max(...rocValues.map(Math.abs), 0.1);
@@ -456,7 +484,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
                 name="Δ Change"
                 strokeWidth={2.5}
                 dot={false}
-                activeDot={(props: any) => {
+                activeDot={(props: TrendDotProps) => {
                   const { cx, cy, payload } = props;
                   if (!cx || !cy) return null;
                   const color = (payload?.roc || 0) >= 0 ? 'hsl(142, 71%, 45%)' : 'hsl(0, 85%, 55%)';
@@ -471,6 +499,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
           </ResponsiveContainer>
         );
 
+      }
       default:
         return null;
     }
@@ -478,12 +507,16 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
 
   // Zone legend
   const ZoneLegend = () => {
-    const activeZones = useMemo(() => {
-      const zones = new Set(processedData.map(d => d.zone).filter(Boolean));
-      return Array.from(zones) as (keyof typeof ZONE_COLORS)[];
-    }, [processedData]);
-
-    if (activeZones.length === 0) return null;
+    if (driveBit) {
+      if (driveBit === 'TRIP') return null;
+      const trips = processedData.filter(point => point.driveStatus === 'TRIP').length;
+      return <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span>Raw RUN bit. TRIP takes priority when both inputs are active.</span>
+        {trips > 0 && <strong className="text-rose-700 dark:text-rose-300">TRIP in {trips} samples</strong>}
+      </div>;
+    }
+    const activeZones = new Set(processedData.map(d => d.zone).filter(Boolean));
+    if (activeZones.size === 0) return null;
     
     const allZones: (keyof typeof ZONE_COLORS)[] = ['critical-high', 'high', 'normal', 'low', 'critical-low'];
     
@@ -492,7 +525,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
         {allZones.map(zone => (
           <div key={zone} className={cn(
             "flex items-center gap-1.5 px-2 py-1 rounded-lg text-[9px] sm:text-[10px] font-semibold border transition-all",
-            activeZones.includes(zone) 
+            activeZones.has(zone)
               ? "border-border/60 bg-muted/40 opacity-100" 
               : "border-transparent opacity-40"
           )}>
@@ -573,9 +606,9 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
             </div>
             <div className="min-w-0 flex-1">
               <span className="text-sm sm:text-lg truncate block">{label}</span>
-              <span className="text-[10px] sm:text-sm text-muted-foreground font-normal">({unit})</span>
+              <span className="text-[10px] sm:text-sm text-muted-foreground font-normal">{driveBit ? `Raw PLC ${driveBit} bit` : `(${unit})`}</span>
             </div>
-            <CurrentZoneBadge />
+            {!driveBit && <CurrentZoneBadge />}
           </DialogTitle>
         </DialogHeader>
 
@@ -593,7 +626,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
           </TabsList>
 
           {/* Trend Type Selector */}
-          <div className="flex gap-1.5 sm:gap-2 mb-2 sm:mb-4 shrink-0">
+          {!driveBit && <div className="flex gap-1.5 sm:gap-2 mb-2 sm:mb-4 shrink-0">
             {trendButtons.map(({ key, icon: Icon, label: btnLabel, shortLabel }) => (
               <Button
                 key={key}
@@ -607,7 +640,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
                 <span className="sm:hidden truncate">{shortLabel}</span>
               </Button>
             ))}
-          </div>
+          </div>}
 
           <div className="flex-1 overflow-y-auto min-h-0 space-y-3 sm:space-y-4 pr-0.5">
             <TabsContent value="realtime" className="space-y-3 sm:space-y-4 mt-0">
@@ -630,7 +663,10 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
               </div>
 
               {/* Live value banner */}
-              {currentValue !== undefined && (() => {
+              {driveBit && currentValue !== undefined && <p className="font-semibold text-sm">
+                Live PLC {driveBit} bit {currentValue}
+              </p>}
+              {!driveBit && currentValue !== undefined && (() => {
                 const zoneInfo = getZoneInfo(currentValue, highSetpoint, lowSetpoint);
                 return (
                   <div className="rounded-xl p-3 sm:p-4 flex items-center justify-between border" style={{
@@ -657,7 +693,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
               </div>
 
               {/* Stats - color coded */}
-              {realtimeStats && (
+              {!driveBit && realtimeStats && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
                   <StatBox label="Current" value={realtimeStats.current.val} color={realtimeStats.current.zone.color} bgColor={realtimeStats.current.zone.color + '10'} />
                   <StatBox label="Minimum" value={realtimeStats.min.val} color={realtimeStats.min.zone.color} bgColor={realtimeStats.min.zone.color + '10'} />
@@ -735,7 +771,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
               </div>
 
               {/* Stats - color coded */}
-              {historicalStats && !isLoading && (
+              {!driveBit && historicalStats && !isLoading && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
                   <StatBox label="Latest" value={historicalStats.latest.val} color={historicalStats.latest.zone.color} bgColor={historicalStats.latest.zone.color + '10'} />
                   <StatBox label="Minimum" value={historicalStats.min.val} color={historicalStats.min.zone.color} bgColor={historicalStats.min.zone.color + '10'} />

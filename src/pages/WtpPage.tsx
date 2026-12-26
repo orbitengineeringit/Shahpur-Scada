@@ -117,7 +117,8 @@ const WtpPage: React.FC = () => {
         <WtpValveStatus valve={valve} />
       </FeedbackCard>;
     }
-    return <InstrumentCard tag={tag} sensor={sensor} section="wtp" index={0} />;
+    return <InstrumentCard tag={tag} sensor={sensor} section="wtp" index={0}
+      filterFeedActive={id === wtpProcessReadouts.filterFlow.id ? live.activity.filterFeeds[0] : undefined} />;
   }, [tagsById, live]);
 
   const sections = useMemo(() => cardGroups.map(({ id, name, orderKey, sensorIds }) => ({

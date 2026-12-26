@@ -5,8 +5,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Clock, Play, BarChart3, Zap, TrendingUp, Timer, Activity, Gauge, Power } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { logError } from '@/lib/errorLogger';
 import { useScada } from '@/contexts/ScadaContext';
+import { useWtpMotorPairs } from '@/hooks/useWtpMotorPairs';
 
 interface PumpAnalyticsData {
   pump_id: string;
@@ -149,8 +149,35 @@ const TrendWaveChart: React.FC<{ data: number[]; labels: string[] }> = memo(({ d
 });
 TrendWaveChart.displayName = 'TrendWaveChart';
 
+// A single stored current_state or runtime aggregate cannot distinguish
+// simultaneous RUN/TRIP from a verified run. Show the paired readings instead.
+function PairedPumpCard({ motor }: { motor: ReturnType<typeof useWtpMotorPairs>[number] }) {
+  const { name, state, run, trip } = motor;
+  const label = state === 'Run' ? 'ON' : state === 'Off' ? 'OFF' : state === 'Trip' ? 'TRIP' : null;
+  const tone = state === 'Run' ? 'bg-success/10 text-success' : state === 'Trip' || state === 'Off'
+    ? 'bg-destructive/10 text-destructive' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300';
+  return (
+    <div className="rounded-2xl border-2 border-border/60 bg-muted/20 p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <strong className="inline-flex items-center gap-2"><Power className="h-5 w-5" />{name}</strong>
+        {label && <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${tone}`}>{label}</span>}
+      </div>
+      <dl className="grid grid-cols-2 gap-3">
+        {([['RUN', run], ['TRIP', trip]] as const).map(([key, bit]) => (
+          <div key={key} className="rounded-xl bg-muted/50 p-3">
+            <dt className="text-xs text-muted-foreground">{key}</dt>
+            <dd className="font-mono font-bold">{bit ?? '—'}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-sm text-muted-foreground">PLC feedback</p>
+    </div>
+  );
+}
+
 const PumpAnalyticsCard: React.FC<PumpAnalyticsCardProps> = memo(({ section }) => {
   const { intakeTags, wtpTags } = useScada();
+  const pairs = useWtpMotorPairs(section === 'wtp' ? wtpTags : undefined);
   const pumpIds = useMemo(() => {
     const tags = section === 'intake' ? intakeTags : wtpTags;
     return tags.filter(t => !t.notInstalled && isPumpRunTag(t.id)).map(t => t.id);
@@ -217,6 +244,8 @@ const PumpAnalyticsCard: React.FC<PumpAnalyticsCardProps> = memo(({ section }) =
         ) : (
           <div className={`grid grid-cols-1 sm:grid-cols-2 ${pumpIds.length > 2 ? 'xl:grid-cols-4 lg:grid-cols-2' : ''} gap-5`}>
             {pumpIds.map((pumpId) => {
+              const motor = pairs.find(pair => pair.runTag === pumpId);
+              if (motor) return <PairedPumpCard key={pumpId} motor={motor} />;
               const data = analytics.find(a => a.pump_id === pumpId);
               const pumpName = (section === 'wtp' ? wtpTags : intakeTags).find(tag => tag.id === pumpId)?.label ?? pumpId;
               if (!data && !history[pumpId]?.length) {

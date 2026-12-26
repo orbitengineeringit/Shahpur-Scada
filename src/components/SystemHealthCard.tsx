@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useScada } from '@/contexts/ScadaContext';
 import { ShieldCheck, Wifi, WifiOff, Activity, Zap, Gauge, BarChart3 } from 'lucide-react';
 import { isTagLive } from '@/hooks/useTagConnection';
+import { useWtpMotorPairs } from '@/hooks/useWtpMotorPairs';
 
 interface SystemHealthCardProps {
   section: 'intake' | 'wtp';
@@ -18,6 +19,7 @@ const SystemHealthCard: React.FC<SystemHealthCardProps> = memo(({ section }) => 
   const { intakeTags, wtpTags } = useScada();
 
   const tags = (section === 'intake' ? intakeTags : wtpTags).filter(t => !t.notInstalled);
+  const pairs = useWtpMotorPairs(section === 'wtp' ? wtpTags : undefined);
 
   const stats = useMemo(() => {
     const analog = tags.filter(t => t.sensorType === 'analog');
@@ -32,9 +34,16 @@ const SystemHealthCard: React.FC<SystemHealthCardProps> = memo(({ section }) => 
     const onlineTotalizer = totalizer.filter(isOnline);
     const totalOnline = onlineAnalog.length + onlineDigital.length + onlineTotalizer.length;
 
-    // Running pumps (value > 0.5 AND online)
+    // Keep connectivity separate from usable feedback. A contradictory
+    // pair can be online even though it cannot confirm motor operation.
+    const suspect = pairs.filter(pair => (pair.run === 1 && pair.trip === 1) || !['Run', 'Off', 'Trip'].includes(pair.state));
+    const suspectBits = new Set(suspect.flatMap(pair => [pair.runTag, pair.tripTag]));
+    const validSignals = totalOnline - onlineDigital.filter(tag => suspectBits.has(tag.id)).length;
     const pumpSignals = digital.filter(t => isPumpRunTag(t.id));
-    const runningPumps = pumpSignals.filter(t => t.value > 0.5 && isOnline(t));
+    const runningPumps = pumpSignals.filter(t => {
+      const pair = pairs.find(motor => motor.runTag === t.id);
+      return pair ? pair.state === 'Run' : t.value > 0.5 && isOnline(t);
+    });
 
     // Pressure sensors
     const ptTags = tags.filter(t => t.instrumentType === 'pt');
@@ -59,6 +68,8 @@ const SystemHealthCard: React.FC<SystemHealthCardProps> = memo(({ section }) => 
       digitalCount: digital.length,
       totalizerCount: totalizer.length,
       totalOnline,
+      validSignals,
+      suspect,
       onlineAnalog: onlineAnalog.length,
       onlineDigital: onlineDigital.length,
       onlineTotalizer: onlineTotalizer.length,
@@ -72,10 +83,10 @@ const SystemHealthCard: React.FC<SystemHealthCardProps> = memo(({ section }) => 
       taTag,
       clTag,
     };
-  }, [tags]);
+  }, [tags, pairs]);
 
-  const healthPct = stats.total > 0 ? (stats.totalOnline / stats.total) * 100 : 0;
-  const healthColor = healthPct >= 75 ? 'success' : healthPct >= 40 ? 'warning' : 'destructive';
+  const healthPct = stats.total > 0 ? (stats.validSignals / stats.total) * 100 : 0;
+  const healthColor = healthPct >= 75 && !stats.suspect.length ? 'success' : healthPct >= 40 ? 'warning' : 'destructive';
 
   // Build sensor rows for the bar chart
   const sensorRows = useMemo(() => {
@@ -146,7 +157,7 @@ const SystemHealthCard: React.FC<SystemHealthCardProps> = memo(({ section }) => 
                 {healthPct.toFixed(0)}%
               </div>
               <div className="text-[10px] text-muted-foreground mt-0.5 font-medium">
-                {stats.totalOnline}/{stats.total} Online
+                {stats.validSignals}/{stats.total} {section === 'wtp' ? 'Valid signals' : 'Online'}
               </div>
             </div>
 
@@ -168,10 +179,15 @@ const SystemHealthCard: React.FC<SystemHealthCardProps> = memo(({ section }) => 
                 {stats.runningPumps}/{stats.totalPumps}
               </div>
               <div className="text-[10px] text-muted-foreground mt-0.5 font-medium">
-                {section === 'intake' ? 'VT Pumps' : 'HT Pumps'}
+                {section === 'intake' ? 'VT Pumps' : 'Pumps running'}
               </div>
             </div>
           </div>
+          {stats.suspect.length > 0 && (
+            <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+              Check RUN/TRIP feedback for {stats.suspect.map(pair => pair.name).join(', ')}.
+            </p>
+          )}
 
           {/* ===== LIVE SENSOR READINGS ===== */}
           <div className="border-t border-border/50 pt-3">

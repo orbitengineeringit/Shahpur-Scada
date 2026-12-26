@@ -9,6 +9,7 @@ export interface TelemetryRow {
   value: number | null;
   quality: string;
   received_at: string;
+  mqtt_topic?: string;
 }
 
 /** Never roll a newer MQTT/realtime reading back with an older cloud response. */
@@ -21,7 +22,7 @@ export function applyCloudReading(tag: TagData, row: TelemetryRow, now = Date.no
   const fault = row.quality !== 'good' || value === null;
   return {
     ...tag, value: fresh && !fault ? (value ?? 0) : 0, status: !fresh ? 'disconnected' : fault ? 'fault' : 'connected',
-    source: 'mqtt', isActive: fresh && !fault,
+    source: 'mqtt', mqttTopic: row.mqtt_topic, isActive: fresh && !fault,
     lastDataTime: new Date(at), timestamp: new Date(at),
   };
 }
@@ -46,7 +47,7 @@ export const useCloudTelemetrySync = () => {
       try {
         const signal = AbortSignal.timeout(12000);
         const [latest, runs] = await Promise.all([
-          supabase.from('telemetry_latest').select('tag_id,value,quality,received_at').abortSignal(signal),
+          supabase.from('telemetry_latest').select('tag_id,value,quality,received_at,mqtt_topic').abortSignal(signal),
           supabase.from('telemetry_ingest_runs').select('status,connected_at,last_message_at,started_at,error_message')
             .order('started_at', {ascending:false}).limit(3).abortSignal(signal),
         ]);

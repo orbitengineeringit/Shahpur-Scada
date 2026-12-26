@@ -46,7 +46,21 @@ export const wtpMotorFeedback = [
   })),
 ];
 
-export function resolveWtpMotorFeedback(run: unknown, trip: unknown, sameSample: boolean) {
+// For these auxiliaries the display follows the TRIP input even when RUN
+// is asserted. That indicates the signal, not proof the motor has stopped.
+// Keep the original bits and the separate stopped-motor alarm rule intact.
+const pairedRunTags = new Set([
+  'WTP-RECYCLE_PUMP01_RUN_FB', 'WTP-RECYCLE_PUMP02_RUN_FB', 'WTP-AIR_BLOWER_RUN_FB',
+]);
+export function isPairedWtpRunTag(id?: string) {
+  return !!id && pairedRunTags.has(id);
+}
+
+export function resolveWtpMotorFeedback(run: unknown, trip: unknown, sameSample: boolean, runTag?: string) {
+  if (isPairedWtpRunTag(runTag)) {
+    if (!sameSample || (run !== 0 && run !== 1) || (trip !== 0 && trip !== 1)) return undefined;
+    if (trip === 1) return 'Trip';
+  }
   if (run === 1) return 'Run';
   if (run === 0) return trip === 1 && sameSample ? 'Trip' : 'Off';
 }
