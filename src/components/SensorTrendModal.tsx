@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { logError } from '@/lib/errorLogger';
 import { historianDayWindows, readArchivePage, resolveHistorianDates } from '@/lib/historianArchiveClient';
 import { historyDriveBit, historyDriveTripTag, resolveHistoryDriveStatuses, type FeedbackReading, type HistoricalDriveStatus } from '@/lib/wtpHistoryFeedback';
+import { driveAxis, driveTrendPoints } from '@/lib/wtpDriveTrend';
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
   LineChart,
@@ -44,6 +45,7 @@ interface SensorTrendModalProps {
   highSetpoint?: number;
   lowSetpoint?: number;
   currentValue?: number;
+  currentDriveStatus?: React.ReactNode;
   digital?: boolean;
 }
 
@@ -59,6 +61,9 @@ interface TrendDataPoint {
   value: number | null;
   time: string;
   driveStatus?: HistoricalDriveStatus;
+  at?: number;
+  runBit?: number;
+  tripBit?: number;
   min?: number;
   max?: number;
   avg?: number;
@@ -68,23 +73,20 @@ interface TrendDataPoint {
 }
 
 const feedbackColors = {
-  ON: 'hsl(148, 72%, 35%)', OFF: 'hsl(215, 20%, 55%)',
-  TRIP: 'hsl(0, 75%, 55%)',
+  ON: 'hsl(148, 72%, 35%)', OFF: 'hsl(0, 72%, 51%)',
+  TRIP: 'hsl(37, 95%, 43%)',
 };
 
 function formatTrendRows(rows: FeedbackReading[], tagId: string, timeFormat: string): TrendDataPoint[] {
   const tripTag = historyDriveTripTag(tagId);
-  const statuses = tripTag ? resolveHistoryDriveStatuses(rows) : undefined;
-  const runSlots = tripTag ? new Set(rows.filter(row => row.tag_id === tagId && row.value != null)
-    .map(row => row.timestamp)) : undefined;
-  // An invalid RUN can be absent while TRIP is still recorded. Keep a gap
-  // in the RUN line and count any trip without plotting its bit as a RUN.
-  return rows.filter(row => (row.tag_id === tagId && row.value != null) ||
-    (runSlots && row.tag_id === tripTag && !runSlots.has(row.timestamp))).map(row => ({
+  if (tripTag) {
+    return driveTrendPoints(rows, tagId, tripTag, resolveHistoryDriveStatuses(rows))
+      .map(point => ({ ...point, time: format(new Date(point.at), timeFormat) }));
+  }
+  return rows.filter(row => row.tag_id === tagId && row.value != null).map(row => ({
     timestamp: row.timestamp,
-    value: row.tag_id === tagId ? Number(row.value) : null,
+    value: Number(row.value),
     time: format(new Date(row.timestamp), timeFormat),
-    driveStatus: statuses?.get(row),
   }));
 }
 
@@ -127,6 +129,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
   highSetpoint,
   lowSetpoint,
   currentValue,
+  currentDriveStatus,
   digital = false,
 }) => {
   const isMobile = useIsMobile();
@@ -145,7 +148,6 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
   });
   const [timeRange, setTimeRange] = useState<string>('1h');
   const realtimeIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const MAX_REALTIME_POINTS = 60;
   const driveBit = historyDriveBit(tagId);
   const trendTags = useMemo(() => {
     const trip = historyDriveTripTag(tagId);
@@ -154,7 +156,8 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
   const trendQuery = useCallback(() => {
     const source = supabase.from('historian_logs');
     return trendTags.length > 1
-      ? source.select('timestamp, value, tag_id, received_at, mqtt_topic')
+      ? source.select('timestamp, value, tag_id, received_at, mqtt_topic, drive_status, plc_run_input')
+        .or('source.like.%5min%,source.is.null')
       : source.select('timestamp, value, tag_id');
   }, [trendTags]);
 
@@ -188,17 +191,18 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
     try {
       const hoursBack = timeRange === '1h' ? 1 : timeRange === '6h' ? 6 : 24;
       const startTime = subHours(new Date(), hoursBack).toISOString();
+      const limit = trendTags.length > 1 ? hoursBack * 12 + 1 : 60;
       const { data, error } = await trendQuery()
         .in('tag_id', trendTags)
         .not('value', 'is', null)
         .eq('section', section)
         .gte('timestamp', startTime)
         .order('timestamp', { ascending: false })
-        .limit(MAX_REALTIME_POINTS * trendTags.length);
+        .limit(limit * trendTags.length);
       if (error) { logError('SensorTrend.fetchRealtime', error); return; }
       if (data) {
         const formattedData = formatTrendRows(data.slice().reverse(), tagId, 'HH:mm:ss');
-        setRealtimeData(formattedData.slice(-MAX_REALTIME_POINTS));
+        setRealtimeData(formattedData.slice(-limit));
       }
     } catch (error) { logError('SensorTrend.fetchRealtime', error); }
   }, [tagId, section, timeRange, trendTags, trendQuery]);
@@ -220,6 +224,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
           for (const window of historianDayWindows(range, true)) {
             for (let offset = 0; ; offset += PAGE_SIZE) {
               const result = await readArchivePage({ ...window, tagIds: trendTags, sections: [section],
+                snapshotsOnly: trendTags.length > 1,
                 ascending: true, offset, limit: PAGE_SIZE }, controller.signal);
               allData.push(...result.rows);
               if (offset + result.rows.length >= result.count) break;
@@ -270,7 +275,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
     if (open && activeTab === 'realtime' && currentValue !== undefined && !driveBit) {
       setRealtimeData((prev) => {
         const newPoint: TrendDataPoint = { timestamp: new Date().toISOString(), value: currentValue, time: format(new Date(), 'HH:mm:ss') };
-        return [...prev, newPoint].slice(-MAX_REALTIME_POINTS);
+        return [...prev, newPoint].slice(-60);
       });
     }
   }, [open, activeTab, currentValue, driveBit]);
@@ -313,7 +318,10 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
             <span className="text-[10px] font-semibold" style={{ color: zoneColor }}>{zoneName}</span>
           </div>
         )}
-        {payload.map((entry, index) => (
+        {dataPoint?.driveStatus ? <div className="flex gap-3 font-mono text-xs">
+          {dataPoint.runBit !== undefined && <span>RUN {dataPoint.runBit}</span>}
+          {dataPoint.tripBit !== undefined && <span>TRIP {dataPoint.tripBit}</span>}
+        </div> : payload.map((entry, index) => (
           <div key={index} className="flex items-center gap-1.5 text-xs py-0.5">
             <div className="w-2 h-2 rounded-full ring-1 ring-background shrink-0" style={{ backgroundColor: entry.color || zoneColor }} />
             <span className="text-muted-foreground text-[10px] truncate">{entry.name}:</span>
@@ -330,18 +338,18 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
 
   // Generate gradient stops for multi-color line based on data zones
   const colorSegments = useMemo(() => {
-    if (processedData.length < 2) return [];
+    if (driveBit || processedData.length < 2) return [];
     return processedData.map((d, i) => ({
       offset: i / (processedData.length - 1),
       color: d.zoneColor || 'hsl(142, 71%, 45%)',
     }));
-  }, [processedData]);
+  }, [processedData, driveBit]);
 
   const renderTrendChart = () => {
     if (processedData.length === 0 || (driveBit && processedData.every(point => point.value === null))) {
       return (
         <div className="h-full flex items-center justify-center text-muted-foreground text-sm">
-          <p>{driveBit ? `No ${driveBit} readings in this range` : 'No data available'}</p>
+          <p>{driveBit === 'RUN' ? 'No recorded drive status in this range' : 'No data available'}</p>
         </div>
       );
     }
@@ -364,6 +372,22 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
     };
 
     const gradientId = `trend-multicolor-${activeTrend}`;
+
+    if (driveBit === 'RUN') {
+      return <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={processedData} margin={{ top: 10, right: 16, bottom: 4, left: 0 }}>
+          <CartesianGrid {...gridProps} />
+          <XAxis {...xAxisProps} dataKey="at" type="number" domain={['dataMin', 'dataMax']}
+            tickFormatter={ms => format(new Date(ms), activeTab === 'historical' ? 'dd MMM HH:mm' : 'HH:mm')} />
+          <YAxis {...yAxisProps} width={44} domain={[-0.2, 2.2]} ticks={[0, 1, 2]}
+            tickFormatter={index => driveAxis[index]} />
+          <Tooltip content={<CustomTooltip />} />
+          <Line type="stepAfter" dataKey="value" name="Drive status" connectNulls={false}
+            stroke="hsl(var(--primary))" strokeWidth={2} isAnimationActive={false}
+            dot={processedData.length <= 600 ? renderColorDot : false} activeDot={renderColorDot} />
+        </LineChart>
+      </ResponsiveContainer>;
+    }
 
     switch (driveBit ? 'value' : activeTrend) {
       case 'value':
@@ -516,10 +540,11 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
   const ZoneLegend = () => {
     if (driveBit) {
       if (driveBit === 'TRIP') return null;
-      const trips = processedData.filter(point => point.driveStatus === 'TRIP').length;
-      return <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span>Recorded RUN bit. TRIP takes priority when both inputs are active.</span>
-        {trips > 0 && <strong className="text-rose-700 dark:text-rose-300">TRIP in {trips} samples</strong>}
+      return <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+        {driveAxis.map(status => <strong key={status} style={{color: feedbackColors[status]}}>
+          {status} · {processedData.filter(point => point.driveStatus === status).length}
+        </strong>)}
+        <span>5-minute samples</span>
       </div>;
     }
     const activeZones = new Set(processedData.map(d => d.zone).filter(Boolean));
@@ -613,7 +638,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
             </div>
             <div className="min-w-0 flex-1">
               <span className="text-sm sm:text-lg truncate block">{label}</span>
-              <span className="text-[10px] sm:text-sm text-muted-foreground font-normal">{driveBit ? `Recorded PLC ${driveBit} bit` : `(${unit})`}</span>
+              <span className="text-[10px] sm:text-sm text-muted-foreground font-normal">{driveBit === 'RUN' ? 'Drive status' : driveBit ? 'Recorded TRIP bit' : `(${unit})`}</span>
             </div>
             {!driveBit && <CurrentZoneBadge />}
           </DialogTitle>
@@ -670,7 +695,8 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
               </div>
 
               {/* Live value banner */}
-              {driveBit && currentValue !== undefined && <p className="font-semibold text-sm">
+              {driveBit === 'RUN' && currentDriveStatus}
+              {driveBit === 'TRIP' && currentValue !== undefined && <p className="font-semibold text-sm">
                 Live PLC {driveBit} bit {currentValue}
               </p>}
               {!driveBit && currentValue !== undefined && (() => {
@@ -757,7 +783,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
                   <div
                     className="h-[180px] sm:h-[300px]"
                     style={{
-                      width: historicalData.length > 200 ? `${Math.max(800, historicalData.length * 4)}px` : '100%',
+                      width: driveBit !== 'RUN' && historicalData.length > 200 ? `${Math.max(800, historicalData.length * 4)}px` : '100%',
                       minWidth: '100%'
                     }}
                   >

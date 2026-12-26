@@ -189,9 +189,9 @@ async function fetchWithRetry<T>(
 const historySensors = new Map(ALL_SENSORS.map(sensor => [sensor.id, sensor]));
 
 export function describeHistoryReading(log: HistorianLog, sensor = historySensors.get(log.tag_id)) {
-  const isFeedback = sensor?.mqttKey?.endsWith('_FB') || /^WTP-Trip[12]$/.test(log.tag_id);
-  const feedback = isFeedback ? (sensor?.instrumentType === 'valve' ? 'Valve feedback' : 'Drive feedback') : undefined;
   const bit = historyDriveBit(log.tag_id);
+  const isFeedback = !!bit || sensor?.mqttKey?.endsWith('_FB');
+  const feedback = isFeedback ? (sensor?.instrumentType === 'valve' ? 'Valve feedback' : 'Drive feedback') : undefined;
   const label = bit && sensor ? `${sensor.label.replace(/ (running|trip)$/i, '')} · recorded ${bit} bit`
     : log.tag_config?.label || sensor?.label || log.tag_id;
   const normalized = (label + ' ' + log.tag_id).toLowerCase();
@@ -215,7 +215,7 @@ export function describeHistoryReading(log: HistorianLog, sensor = historySensor
 
 /** Fail-safe clean CSV download fallback if browser runs out of memory on astronomical datasets */
 function downloadCsvFallback(rows: HistorianLog[], fileName: string, plant: string) {
-  const header = ['Reading timestamp (source)', 'Section', 'Sensor Type', 'Label / Tag', 'Value', 'Unit', 'Received timestamp (source)', 'Saved value', 'Drive status'];
+  const header = ['Reading timestamp (source)', 'Section', 'Sensor Type', 'Label / Tag', 'Value', 'Unit', 'Received timestamp (source)', 'Saved value', 'Drive status', 'PLC RUN input'];
   const lines: string[] = [
     `# Plant: ${plant || 'SCADA'} - Historical Data Export\r\n`,
     header.join(',') + '\r\n',
@@ -228,7 +228,7 @@ function downloadCsvFallback(rows: HistorianLog[], fileName: string, plant: stri
     const sec = getDisplaySection(log.section, log.tag_id);
     const safeLabel = `"${String(label).replace(/"/g, '""')}"`;
     const safeUnit = `"${String(log.tag_config?.unit || '').replace(/"/g, '""')}"`;
-    lines.push(`${ts},"${sec}",${sensorType},${safeLabel},${valueOut},${safeUnit},${rec},${savedValue},${log.driveStatus ?? ''}\r\n`);
+    lines.push(`${ts},"${sec}",${sensorType},${safeLabel},${valueOut},${safeUnit},${rec},${savedValue},${log.driveStatus ?? ''},${log.plc_run_input ?? ''}\r\n`);
   }
   const blob = new Blob(lines, { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
@@ -252,6 +252,8 @@ interface HistorianLog {
   timestamp: string;
   received_at?: string | null;
   mqtt_topic?: string | null;
+  drive_status?: HistoricalDriveStatus | null;
+  plc_run_input?: number | null;
   driveStatus?: HistoricalDriveStatus;
   tag_config: {
     label: string;
@@ -477,14 +479,15 @@ const HistoryPage: React.FC = () => {
       const windows = await resolveHistorianDates(startTime, endTime, controller.signal);
       const currentSize = sizeOverride ?? pageSize;
       const offset = (page - 1) * currentSize;
-      // RUN sorts immediately before TRIP. Read one neighbour on each side
-      // so a TRIP at the beginning of a page is not counted twice.
-      const lookBehind = offset > 0 ? 1 : 0;
+      // Old CWR RUN/TRIP tags are not consecutive in tag order. Include
+      // the rest of the boundary snapshot when recovering legacy statuses.
+      const neighbours = ALL_SENSORS.filter(sensor => sensor.section === 'wtp').length;
+      const lookBehind = Math.min(offset, neighbours);
       let total = 0;
       const rows: HistorianLog[] = [];
       for (const window of windows.reverse()) {
         const from = Math.max(0, offset - lookBehind - total);
-        const limit = Math.max(0, currentSize + lookBehind + 1 - rows.length);
+        const limit = Math.max(0, currentSize + lookBehind + neighbours - rows.length);
         if (window.archived) {
           const result = await readArchiveHistory(window, archiveHistoryFilters(globalFilters.assets), from, limit, controller.signal);
           total += result.count;
@@ -496,7 +499,7 @@ const HistoryPage: React.FC = () => {
           .not('tag_id', 'in', UNINSTALLED_TAGS_FILTER).or('source.like.%5min%,source.is.null')
           .abortSignal(controller.signal);
         const dataQuery = supabase.from('historian_logs')
-          .select('id, tag_id, section, value, timestamp, received_at, mqtt_topic, tag_config:tag_config_id (label, unit)')
+          .select('id, tag_id, section, value, timestamp, received_at, mqtt_topic, drive_status, plc_run_input, tag_config:tag_config_id (label, unit)')
           .gte('timestamp', window.start).lt('timestamp', window.end)
           .not('tag_id', 'in', UNINSTALLED_TAGS_FILTER).or('source.like.%5min%,source.is.null')
           .order('timestamp', { ascending: false }).order('section').order('tag_id').order('id')
@@ -705,7 +708,7 @@ const HistoryPage: React.FC = () => {
               }
               let q = supabase
                 .from('historian_logs')
-                .select('id, tag_id, section, value, timestamp, received_at, mqtt_topic, tag_config_id')
+                .select('id, tag_id, section, value, timestamp, received_at, mqtt_topic, drive_status, plc_run_input, tag_config_id')
                 .gte('timestamp', slice.start).lt('timestamp', slice.end)
                 .not('tag_id', 'in', UNINSTALLED_TAGS_FILTER)
                 .or('source.like.%5min%,source.is.null')
@@ -735,6 +738,8 @@ const HistoryPage: React.FC = () => {
                 timestamp: raw.timestamp,
                 received_at: raw.received_at,
                 mqtt_topic: 'mqtt_topic' in raw ? raw.mqtt_topic : null,
+                drive_status: raw.drive_status,
+                plc_run_input: raw.plc_run_input,
                 tag_config: cfg,
               };
 
@@ -851,10 +856,11 @@ const HistoryPage: React.FC = () => {
         { key: 'received', width: 36 },
         { key: 'savedValue', width: 24 },
         { key: 'driveStatus', width: 18 },
+        { key: 'plc_run_input', width: 18 },
       ];
 
       // Row 1: Title banner
-      ws.mergeCells('A1:I1');
+      ws.mergeCells('A1:J1');
       const titleCell = ws.getCell('A1');
       titleCell.value = `💧  ${plantName.toUpperCase()}  —  HISTORICAL RECORDS`;
       titleCell.font = { name: 'Segoe UI', size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -863,7 +869,7 @@ const HistoryPage: React.FC = () => {
       ws.getRow(1).height = 38;
 
       // Row 2: Info banner
-      ws.mergeCells('A2:I2');
+      ws.mergeCells('A2:J2');
       const infoCell = ws.getCell('A2');
       const startStr = format(globalFilters.startDate, 'd MMM yyyy');
       const endStr = format(globalFilters.endDate, 'd MMM yyyy');
@@ -899,7 +905,7 @@ const HistoryPage: React.FC = () => {
 
       // Row 4: Header
       const headerRow = ws.getRow(4);
-      const headers = ['Reading timestamp (source)', '🏭  Section', '🔧  Sensor Type', '🏷  Label / Tag', '📈  Value', '⚠  Unit', 'Received timestamp (source)', 'Saved value', 'Drive status'];
+      const headers = ['Reading timestamp (source)', '🏭  Section', '🔧  Sensor Type', '🏷  Label / Tag', '📈  Value', '⚠  Unit', 'Received timestamp (source)', 'Saved value', 'Drive status', 'PLC RUN input'];
       const headerColors = ['FF2563EB', 'FFDC2626', 'FF7C3AED', 'FF059669', 'FFEA580C', 'FFCA8A04', 'FF0891B2', 'FF60A5FA', 'FFFFFFFF'];
       headers.forEach((h, i) => {
         const c = headerRow.getCell(i + 1);
@@ -957,6 +963,7 @@ const HistoryPage: React.FC = () => {
           sourceReceivedAt,
           savedValue,
           log.driveStatus ?? null,
+          log.plc_run_input ?? null,
         ]);
 
         const secLower = log.section.toLowerCase();
@@ -980,6 +987,8 @@ const HistoryPage: React.FC = () => {
             } else {
               cell.font = valueOut === 'ON' ? STYLES.fontPumpOn : STYLES.fontPumpOff;
             }
+          } else if (colIdx === 9 && log.driveStatus) {
+            cell.font = log.driveStatus === 'ON' ? STYLES.fontPumpOn : STYLES.fontPumpOff;
           } else if (colIdx === 6) {
             cell.font = STYLES.fontUnit;
           } else {
@@ -1071,6 +1080,7 @@ const HistoryPage: React.FC = () => {
       return a.tag_id.localeCompare(b.tag_id);
     });
   }, [logs]);
+  const hasDriveStatuses = sortedLogs.some(log => log.driveStatus);
 
   return (
     <div className="min-h-screen flex flex-col bg-background grid-pattern relative overflow-hidden">
@@ -1181,6 +1191,9 @@ const HistoryPage: React.FC = () => {
                           <TableHead className="text-xs uppercase tracking-wider text-muted-foreground font-bold py-3.5 sm:py-4 pl-4 sm:pl-6 border-0">Timestamp</TableHead>
                           <TableHead className="text-xs uppercase tracking-wider text-muted-foreground font-bold py-3.5 sm:py-4 border-0">Section</TableHead>
                           <TableHead className="text-xs uppercase tracking-wider text-muted-foreground font-bold py-3.5 sm:py-4 border-0">Label</TableHead>
+                          {hasDriveStatuses && (
+                            <TableHead className="text-xs uppercase tracking-wider text-muted-foreground font-bold py-3.5 border-0 whitespace-nowrap">Drive status</TableHead>
+                          )}
                           <TableHead className="text-xs uppercase tracking-wider text-muted-foreground font-bold py-3.5 sm:py-4 text-right pr-4 sm:pr-6 border-0">Value</TableHead>
                           <TableHead className="text-xs uppercase tracking-wider text-muted-foreground font-bold py-3.5 sm:py-4 pl-2 sm:pl-4 border-0">Unit</TableHead>
                         </TableRow>
@@ -1309,16 +1322,20 @@ const HistoryPage: React.FC = () => {
                                   </span>
                                 </div>
                               </TableCell>
-                              <TableCell title={log.value == null ? undefined : String(log.value)} className="text-right pr-4 sm:pr-6 py-3.5 sm:py-4 whitespace-nowrap">
+                              {hasDriveStatuses && <TableCell className="py-3.5 sm:py-4 whitespace-nowrap">
                                 {log.driveStatus && (
                                   <span className={cn(
                                     'mr-2 inline-block rounded-md px-2 py-1 text-xs font-bold',
                                     log.driveStatus === 'ON' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                      : log.driveStatus === 'TRIP' ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                                       : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                                  )} title={log.driveStatus === 'TRIP' ? 'PLC trip input active' : 'Based on recorded PLC feedback'}>
+                                  )} title={log.plc_run_input === 1 ? 'Recorded PLC RUN input 1, TRIP bit ' + log.value :
+                                    log.driveStatus === 'TRIP' ? 'PLC trip input active' : 'Based on recorded PLC feedback'}>
                                     {log.driveStatus}
                                   </span>
                                 )}
+                              </TableCell>}
+                              <TableCell title={log.value == null ? undefined : String(log.value)} className="text-right pr-4 sm:pr-6 py-3.5 sm:py-4 whitespace-nowrap">
                                 {isPump ? (
                                   Number(log.value) >= 1 ? (
                                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 shadow-[0_0_12px_rgba(16,185,129,0.25)] relative animate-pulse">

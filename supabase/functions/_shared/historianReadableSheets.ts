@@ -1,4 +1,4 @@
-import { readableLabels, readableTabs, stationReadings, type ReadableCell } from './historianReadable.ts';
+import { readableLabels, readableTabs, stationReadings, wtpDriveLabels, type ReadableCell } from './historianReadable.ts';
 import type { ArchivedHistorianReading } from './historianArchive.ts';
 
 type SheetProperties = {
@@ -39,17 +39,26 @@ export async function writeHistorianStationTabs(
     if (!Number.isSafeInteger(position) || position < 2) throw new Error('Invalid station sheet checkpoint');
     const existing = properties.get(name);
     if (!existing && position !== 2) throw new Error('Missing populated station tab');
+    const isWtp = name === 'WTP_Logs';
+    const columnCount = readableLabels.length + (isWtp ? wtpDriveLabels.length : 0);
     if (!existing && (name !== 'Other_Logs' || rows.length)) {
       changes.push({ addSheet: { properties: { sheetId: nextId++, title: name, gridProperties: {
-        rowCount: Math.max(1000, position + rows.length), columnCount: readableLabels.length, frozenRowCount: 1,
+        rowCount: Math.max(1000, position + rows.length), columnCount, frozenRowCount: 1,
       } } } });
     } else if (existing && rows.length && position + rows.length - 1 > existing.gridProperties.rowCount) {
       changes.push({ appendDimension: { sheetId: existing.sheetId, dimension: 'ROWS',
         length: Math.max(1000, position + rows.length - 1 - existing.gridProperties.rowCount) } });
     }
     if (!existing && name === 'Other_Logs' && !rows.length) continue;
+    if (existing && existing.gridProperties.columnCount < columnCount) {
+      changes.push({ appendDimension: { sheetId: existing.sheetId, dimension: 'COLUMNS',
+        length: columnCount - existing.gridProperties.columnCount } });
+    }
     data.push({ range: `'${name}'!A1:G1`, values: [readableLabels] });
-    if (rows.length) data.push({ range: `'${name}'!A${position}:G${position + rows.length - 1}`, values: rows });
+    // Keep the original header as a separate verified range. Existing sheets
+    // can gain H:I without rewriting any populated header or historical row.
+    if (isWtp) data.push({ range: "'WTP_Logs'!H1:I1", values: [wtpDriveLabels] });
+    if (rows.length) data.push({ range: `'${name}'!A${position}:${isWtp ? 'I' : 'G'}${position + rows.length - 1}`, values: rows });
     next[name] = position + rows.length;
   }
   if (changes.length) await request(':batchUpdate', { requests: changes });

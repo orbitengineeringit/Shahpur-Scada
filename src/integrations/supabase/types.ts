@@ -350,6 +350,8 @@ export type Database = {
       }
       historian_logs: {
         Row: {
+          drive_status: 'ON' | 'OFF' | 'TRIP' | null
+          plc_run_input: number | null
           id: string
           mqtt_topic: string | null
           received_at: string | null
@@ -361,6 +363,8 @@ export type Database = {
           value: number | null
         }
         Insert: {
+          drive_status?: 'ON' | 'OFF' | 'TRIP' | null
+          plc_run_input?: number | null
           id?: string
           mqtt_topic?: string | null
           received_at?: string | null
@@ -372,6 +376,8 @@ export type Database = {
           value?: number | null
         }
         Update: {
+          drive_status?: 'ON' | 'OFF' | 'TRIP' | null
+          plc_run_input?: number | null
           id?: string
           mqtt_topic?: string | null
           received_at?: string | null

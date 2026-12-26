@@ -2,6 +2,7 @@ import type { ArchivedHistorianReading } from './historianArchive.ts';
 
 export const readableTabs = ['Intake_Logs', 'WTP_Logs', 'OHT_1_Logs', 'OHT_2_Logs', 'Other_Logs'] as const;
 export const readableLabels = ['Date (IST)', 'Time (IST)', 'ISO Timestamp', 'Instrument', 'Value', 'Received at', 'Source'];
+export const wtpDriveLabels = ['Drive status', 'PLC RUN input'];
 export type ReadableTab = typeof readableTabs[number];
 export type ReadableCell = string | number;
 
@@ -17,8 +18,12 @@ export function stationReadings(readings: ArchivedHistorianReading[]) {
     const name = oht === '1' ? 'OHT_1_Logs' : oht === '2' ? 'OHT_2_Logs'
       : row.section === 'wtp' ? 'WTP_Logs' : row.section === 'intake' ? 'Intake_Logs' : 'Other_Logs';
     const at = Date.parse(row.timestamp);
-    tables.get(name)!.push([date.format(at), time.format(at), row.timestamp, row.tag_id, row.value ?? '',
-      row.received_at ?? '', row.source ?? '']);
+    const cells: ReadableCell[] = [date.format(at), time.format(at), row.timestamp, row.tag_id, row.value ?? '',
+      row.received_at ?? '', row.source ?? ''];
+    // The historian resolves each indication at ingest. Old rows without that
+    // evidence stay blank, and the original instrument value remains in E.
+    if (name === 'WTP_Logs') cells.push(row.drive_status ?? '', row.plc_run_input ?? '');
+    tables.get(name)!.push(cells);
   }
   return tables;
 }

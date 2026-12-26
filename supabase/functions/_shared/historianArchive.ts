@@ -9,6 +9,9 @@ export interface ArchivedHistorianReading {
   received_at: string | null;
   tag_config_id: string | null;
   source: string | null;
+  mqtt_topic?: string | null;
+  drive_status?: 'ON' | 'OFF' | 'TRIP' | null;
+  plc_run_input?: number | null;
 }
 
 type Cell = string | number | boolean | null;
@@ -185,7 +188,7 @@ function checkArchiveReadings(entry: HistorianArchiveRange, readings: ArchivedHi
 }
 
 /** Read a private cache object pinned to the independently audited recovery file. */
-export async function readArchiveRecovery(entry: HistorianArchiveRange, compressed: ReadableStream<Uint8Array>) {
+export async function readArchiveRecovery(entry: HistorianArchiveRange, compressed: ReadableStream<Uint8Array<ArrayBuffer>>) {
   if (!entry.recoveryDigest) throw new Error('Missing recovery file checksum');
   const bytes = await new Response(compressed.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   if (await digest(new Uint8Array(bytes)) !== entry.recoveryDigest) throw new Error('Recovery file checksum mismatch');
