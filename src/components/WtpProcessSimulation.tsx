@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import WtpPlantDrawing from './WtpPlantDrawing';
-import { chlorineStations, recycleStations, wtpProcessReadouts, type WtpProcessActivity, type WtpReading, type WtpPumpState, type WtpValveFeedback } from '@/lib/wtpProcessActivity';
+import { chlorineStations, recycleRunHint, recycleStations, wtpMotorIndication, wtpProcessReadouts, type WtpProcessActivity, type WtpReading, type WtpPumpState, type WtpValveFeedback } from '@/lib/wtpProcessActivity';
 import './WtpProcessSimulation.css';
 
 const WIDTH = 1672;
@@ -56,26 +56,22 @@ function MapReading({ label, reading, decimals }: { label: string; reading: Read
 
 const levelFraction = (value: number) => Math.max(0, Math.min(100, value)) / 100;
 
-export function WtpDriveStatus({ state }: { state: WtpPumpState }) {
-  if (state === 'PlcRun') {
-    const detail = 'One PLC RUN reading is 1 and the duplicate is 0. Pump rotation is unverified.';
-    return <>
-      <strong className="wtp-device-status" data-tone="plc" title={detail} aria-label={`PLC ON. ${detail}`}>PLC ON</strong>
-      <small className="wtp-plc-note">Rotation unverified</small>
-    </>;
-  }
+export function WtpDriveStatus({ state: feedback }: { state: WtpPumpState }) {
+  const state = wtpMotorIndication(feedback);
   if (state === 'Fault') return <strong className="wtp-device-status" title="Check PLC feedback" aria-label="Check PLC feedback">—</strong>;
   if (state !== 'Run' && state !== 'Off' && state !== 'Trip') return null;
   const tone = state === 'Trip' ? 'alarm' : state === 'Run' ? 'running' : 'neutral';
   return <strong className="wtp-device-status" data-tone={tone}
-    title={state === 'Trip' ? 'PLC trip input active' : undefined}>{state === 'Run' ? 'ON' : state.toUpperCase()}</strong>;
+    title={feedback === 'PlcRun' ? recycleRunHint : state === 'Trip' ? 'PLC trip input active' : undefined}>
+    {state === 'Run' ? 'ON' : state.toUpperCase()}
+  </strong>;
 }
 
 function DeviceLabel({ x, y, name, state, pressure }: {
   x: number; y: number; name: string; state: WtpPumpState; pressure?: Reading;
 }) {
   return (
-    <MapLabel x={x} y={y} kind="pump" active={state === 'Run'}>
+    <MapLabel x={x} y={y} kind="pump" active={wtpMotorIndication(state) === 'Run'}>
       <span>{name}</span>
       <WtpDriveStatus state={state} />
       {pressure && <ReadingValue reading={pressure} decimals={2} />}
@@ -312,6 +308,8 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
             : activity.inletFlow === null
               ? 'Inlet motion needs fresh intake flow and pump feedback.'
               : 'Inlet, filter and outlet flow are checked separately.'}</small>
+          {activity.fieldDrives.some(d => d.state === 'PlcRun') &&
+            <small title={recycleRunHint}>Recycle animation follows RUN feedback.</small>}
         </div>
       </aside>
     </section>

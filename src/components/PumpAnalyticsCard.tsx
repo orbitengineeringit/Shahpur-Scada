@@ -1,4 +1,5 @@
 import { isPumpRunTag } from '@/config/shahpurSensors';
+import { recycleRunHint, wtpMotorIndication } from '@/lib/wtpProcessActivity';
 import React, { memo, useMemo, useId } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useQuery } from '@tanstack/react-query';
@@ -152,30 +153,28 @@ TrendWaveChart.displayName = 'TrendWaveChart';
 // A single stored current_state or runtime aggregate cannot distinguish
 // simultaneous RUN/TRIP from a verified run. Show the paired readings instead.
 function PairedPumpCard({ motor }: { motor: ReturnType<typeof useWtpMotorPairs>[number] }) {
-  const { name, state, run, trip } = motor;
-  const plcOnly = state === 'PlcRun';
-  const label = plcOnly ? 'PLC ON' : state === 'Run' ? 'ON' : state === 'Off' ? 'OFF' : state === 'Trip' ? 'TRIP' : null;
-  const tone = plcOnly ? 'bg-muted text-muted-foreground ring-1 ring-border'
-    : state === 'Run' ? 'bg-success/10 text-success' : state === 'Trip' || state === 'Off'
+  const { name, run, trip } = motor;
+  const state = wtpMotorIndication(motor.state);
+  const plcOnly = motor.state === 'PlcRun';
+  const label = state === 'Run' ? 'ON' : state === 'Off' ? 'OFF' : state === 'Trip' ? 'TRIP' : null;
+  const tone = state === 'Run' ? 'bg-success/10 text-success' : state === 'Trip' || state === 'Off'
     ? 'bg-destructive/10 text-destructive' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300';
   return (
     <div className="rounded-2xl border-2 border-border/60 bg-muted/20 p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong className="inline-flex items-center gap-2"><Power className="h-5 w-5" />{name}</strong>
         {label && <span className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-bold ${tone}`}
-          title={plcOnly ? 'PLC RUN readings differ. Pump rotation is unverified.' : undefined}>{label}</span>}
+          title={plcOnly ? recycleRunHint : undefined}>{label}</span>}
       </div>
       <dl className="grid grid-cols-2 gap-3">
         {([['RUN', run], ['TRIP', trip]] as const).map(([key, bit]) => (
           <div key={key} className="rounded-xl bg-muted/50 p-3">
             <dt className="text-xs text-muted-foreground">{key}</dt>
-            <dd className="font-mono font-bold">{plcOnly && key === 'RUN' ? '1 (PLC)' : bit ?? '—'}</dd>
+            <dd className="font-mono font-bold">{plcOnly && key === 'RUN' ? 1 : bit ?? '—'}</dd>
           </div>
         ))}
       </dl>
-      <p className="text-sm text-muted-foreground">{plcOnly
-        ? 'One RUN reading is 1 and the duplicate is 0. Pump rotation is unverified.'
-        : 'PLC feedback'}</p>
+      <p className="text-sm text-muted-foreground">{plcOnly ? recycleRunHint : 'PLC feedback'}</p>
     </div>
   );
 }

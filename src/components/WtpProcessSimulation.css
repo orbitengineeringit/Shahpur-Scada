@@ -623,19 +623,6 @@
   content: ""; width: .68em; height: .68em; border-radius: 50%;
   background: currentColor; box-shadow: 0 0 .34em currentColor;
 }
-.wtp-device-status[data-tone="plc"] {
-  color: var(--wtp-muted, hsl(var(--muted-foreground)));
-  white-space: nowrap;
-}
-.wtp-device-status[data-tone="plc"]::before { content: none; }
-.wtp-plc-note { display: none; }
-.wtp-equipment-feedback .wtp-plc-note {
-  display: block;
-  flex-basis: 100%;
-  color: hsl(var(--muted-foreground));
-  font-size: .75rem;
-  line-height: 1.25;
-}
 .wtp-device-status[data-tone="neutral"] { color: #bb2233; }
 .dark .wtp-device-status[data-tone="neutral"] { color: #ff8990; }
 .wtp-device-status[data-tone="running"] { color: #007b49; }
