@@ -297,7 +297,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
     const { cx, cy, payload } = props;
     if (!cx || !cy) return null;
     const color = payload?.zoneColor || 'hsl(var(--primary))';
-    return <circle cx={cx} cy={cy} r={3.5} fill={color} stroke="hsl(var(--background))" strokeWidth={1.5} />;
+    return <circle key={payload?.timestamp} cx={cx} cy={cy} r={3.5} fill={color} stroke="hsl(var(--background))" strokeWidth={1.5} />;
   };
 
   const CustomTooltip = ({ active, payload, label: tooltipLabel }: TrendTooltipProps) => {
@@ -310,7 +310,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
     return (
       <div className="bg-card/95 backdrop-blur-md border border-border/60 rounded-xl p-2.5 sm:p-3 shadow-2xl max-w-[220px]">
         <p className="text-[10px] text-muted-foreground mb-1.5 font-medium break-all">
-          {savedTimestamp ? <time dateTime={savedTimestamp}>{savedTimestamp}</time> : tooltipLabel}
+          {savedTimestamp ? <time dateTime={savedTimestamp}>{savedTimestamp}</time> : dataPoint?.time ?? tooltipLabel}
         </p>
         {zoneName && (
           <div className="flex items-center gap-1.5 mb-1.5 pb-1.5 border-b border-border/30">
@@ -429,7 +429,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
                 dataKey="value"
                 connectNulls={false}
                 name={driveBit ? `${driveBit} bit` : 'Value'}
-                stroke={`url(#${gradientId})`}
+                stroke={driveBit ? 'hsl(var(--primary))' : `url(#${gradientId})`}
                 strokeWidth={2.5}
                 fill={`url(#${gradientId}-fill)`}
                 dot={false}
