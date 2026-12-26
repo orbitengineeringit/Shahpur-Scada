@@ -1,6 +1,6 @@
 /// <reference path="./deno.d.ts" />
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, resolveWtpMotorFeedback, isRecycleRunTag, WTP_PLC_RUN_INPUT, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
+import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, resolveWtpMotorFeedback, isRecycleRunTag, isPairedWtpRunTag, WTP_PLC_RUN_INPUT, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
 import { engineeringNumber, intakeTotalizer, validateMeasurement } from '../_shared/measurement.ts';
 import { mergePacketFields, parsePayload } from '../_shared/rtuPayload.ts';
 import mqtt from "npm:mqtt@5.10.4";
@@ -327,10 +327,37 @@ async function collectSnapshot(
   });
 }
 
+type CollectorReading = {
+  tag_id: string; section: Section; value: number | null; quality: string; received_at: string; mqtt_topic: string;
+  drive_status?: 'ON' | 'OFF' | 'TRIP'; plc_run_input?: 1;
+};
+
+// Resolve the display while the packet is still intact. Recycle pumps and the
+// blower use the TRIP row as their fixed anchor since a mixed RUN is not a
+// verified measurement. Never feed that input to alarms or runtime aggregates.
+function recordMotorIndications(rows: Map<string, CollectorReading>) {
+  for (const { runTag, tripTag } of wtpMotorFeedback) {
+    const run = rows.get(runTag);
+    const trip = rows.get(tripTag);
+    if (!run || !run.mqtt_topic) continue;
+    const paired = isPairedWtpRunTag(runTag);
+    const sameSample = trip?.quality === 'good' && run.received_at === trip.received_at &&
+      run.mqtt_topic === trip.mqtt_topic;
+    const target = paired ? trip : run;
+    if (!target || target.quality !== 'good' || (paired && !sameSample)) continue;
+    const input = isRecycleRunTag(runTag) && run.quality === 'plc_input' && run.value === 1;
+    const state = resolveWtpMotorFeedback(run.quality === 'good' || input ? run.value : null,
+      sameSample ? trip?.value : null, sameSample, runTag);
+    if (!state) continue;
+    target.drive_status = state === 'Run' ? 'ON' : state === 'Off' ? 'OFF' : 'TRIP';
+    if (input) target.plc_run_input = 1;
+  }
+}
+
 function mapReadings(msg: ParsedMessage) {
   if (msg.section === 'unknown') return [];
   const sensors = SENSORS.filter(s => s.section === msg.section && (msg.section !== 'oht' || !s.subsection || s.subsection === msg.subsection) && s.mqttKey);
-  const rows = new Map<string, {tag_id: string; section: Section; value: number | null; quality: string; received_at: string; mqtt_topic: string}>();
+  const rows = new Map<string, CollectorReading>();
 
   // 32-bit combined registers for Intake Totalizers: ((65535 x H) + L) / 100
   // Real PLC RTU sends:
@@ -389,7 +416,7 @@ function mapReadings(msg: ParsedMessage) {
   for (const [sensor, value] of bySensor) {
     if (rows.has(sensor.id)) continue;
     // Preserve the raw input separately from verified operating status.
-    // Only 'good' readings reach the historian and the alarm evaluator.
+    // Only good readings populate the historian's numeric value field.
     if (msg.section === 'wtp' && isRecycleRunTag(sensor.id) && msg.payload[sensor.mqttKey] === WTP_PLC_RUN_INPUT) {
       rows.set(sensor.id, {tag_id:sensor.id, section:'wtp', value:1, quality:'plc_input',
         received_at:msg.timestamp.toISOString(), mqtt_topic:msg.topic});
@@ -407,6 +434,7 @@ function mapReadings(msg: ParsedMessage) {
       quality:'good',received_at:msg.timestamp.toISOString(),mqtt_topic:msg.topic});
     }
   }
+  if (msg.section === 'wtp') recordMotorIndications(rows);
   return [...rows.values()];
 }
 

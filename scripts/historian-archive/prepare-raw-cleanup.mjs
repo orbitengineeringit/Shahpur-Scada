@@ -41,7 +41,7 @@ async function prepare() {
   WHERE h.timestamp >= '${from}'::timestamptz AND h.timestamp < '${to}'::timestamptz
   ${mode === 'delete' ? 'ORDER BY h.timestamp, h.id FOR UPDATE OF h' : ''}
 ), ordered AS (
-  SELECT id, timestamp, to_jsonb(c)::text AS body,
+  SELECT id, timestamp, public.historian_archive_record(to_jsonb(c))::text AS body,
     (row_number() OVER (ORDER BY timestamp, id) - 1) / 250 AS batch
   FROM candidates c
 ), batches AS (

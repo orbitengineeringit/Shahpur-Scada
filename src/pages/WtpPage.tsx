@@ -63,7 +63,9 @@ function FeedbackCard({ tag, name, artwork, children }: {
       <span className="wtp-equipment-artwork" aria-hidden="true">{artwork}</span>
       <span id={feedbackId} className="wtp-equipment-feedback">{children}</span>
     </> : <><span className="block text-xs text-muted-foreground">{name}</span>{children}</>}
-  </button>{showTrend && <SensorTrendModal open onOpenChange={setShowTrend} tagId={tag.id} label={name} unit={tag.unit} section="wtp" currentValue={liveValue ?? undefined} digital />}</article>;
+  </button>{showTrend && <SensorTrendModal open onOpenChange={setShowTrend} tagId={tag.id} label={name}
+    unit={tag.unit} section="wtp" currentValue={liveValue ?? undefined}
+    currentDriveStatus={artwork && motorByRun.has(tag.id) ? children : undefined} digital />}</article>;
 }
 
 function motorArtworkKind(runKey: string) {

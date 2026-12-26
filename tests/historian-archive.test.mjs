@@ -12,7 +12,8 @@ import { googleSheetsAccessToken, loadHistorianSheet } from '../supabase/functio
 import { appendWorkerArchiveReceipts } from '../supabase/functions/_shared/historianWorkerManifest.ts';
 import { historianBackupGrid, readHistorianBackupRow } from '../supabase/functions/_shared/historianBackupGrid.ts';
 import { backupReceiptRanges } from '../supabase/functions/_shared/historianBackupReceipts.ts';
-import { stationReadings } from '../supabase/functions/_shared/historianReadable.ts';
+import { readableLabels, stationReadings } from '../supabase/functions/_shared/historianReadable.ts';
+import { writeHistorianStationTabs } from '../supabase/functions/_shared/historianReadableSheets.ts';
 import { partitionHistorianDates } from '../src/lib/historianDateWindows.ts';
 
 test('history, trends and export split the legacy archive, live gap and new backup at exact boundaries', () => {
@@ -53,6 +54,71 @@ test('automatic station tabs preserve zero, null and separate OHT records', () =
   assert.deepEqual(grouped.get('OHT_1_Logs')[0].slice(2), [sample.timestamp, 'OHT1-LT', '', '', sample.source]);
   assert.deepEqual(grouped.get('OHT_2_Logs')[0].slice(2), [sample.timestamp, 'OHT2-LT', 0, '', sample.source]);
   assert.equal(grouped.get('Intake_Logs').length, 0);
+});
+
+test('WTP drive indications and PLC evidence survive raw archive decoding and readable rows', async () => {
+  const start = '2026-12-26T08:00:00.000Z';
+  const base = { section: 'wtp', timestamp: start, received_at: start, source: 'backend:5min' };
+  const rows = [
+    { ...base, id: '1', tag_id: 'WTP-RECYCLE_PUMP01_TRIP_FB', value: 0, drive_status: 'ON', plc_run_input: 1 },
+    { ...base, id: '2', tag_id: 'WTP-RECYCLE_PUMP02_TRIP_FB', value: 0, drive_status: 'OFF' },
+    { ...base, id: '3', tag_id: 'WTP-AIR_BLOWER_TRIP_FB', value: 1, drive_status: 'TRIP' },
+    { ...base, id: '4', tag_id: 'WTP-ALUM_AG01_RUN_FB', value: 1 },
+  ];
+  const grid = await historianBackupGrid(start, { historian_logs: rows.map(row => JSON.stringify(row)),
+    alarms: [], historian_aggregates: [] });
+  const restored = await readHistorianBackupRow(grid.cells, start, grid.cells[2]);
+  const readings = restored.historian_logs.map(record => JSON.parse(record));
+  assert.deepEqual(readings, rows);
+  const cells = new Map(stationReadings(readings).get('WTP_Logs').map(row => [row[3], [row[4], row[7], row[8]]]));
+  assert.deepEqual(cells.get(rows[0].tag_id), [0, 'ON', 1]);
+  assert.deepEqual(cells.get(rows[1].tag_id), [0, 'OFF', '']);
+  assert.deepEqual(cells.get(rows[2].tag_id), [1, 'TRIP', '']);
+  assert.deepEqual(cells.get(rows[3].tag_id), [1, '', '']);
+});
+
+test('WTP Sheets writer safely extends seven columns, checks saved status and resumes without duplicates', async t => {
+  const sheets = ['Intake_Logs', 'WTP_Logs', 'OHT_1_Logs', 'OHT_2_Logs'].map((title, sheetId) => ({
+    properties: { sheetId, title, gridProperties: { rowCount: 1000, columnCount: 7 } },
+  }));
+  const cells = new Map(sheets.map(({ properties }) => [`'${properties.title}'!A1:G1`, [readableLabels]]));
+  const header = "'WTP_Logs'!H1:I1";
+  const range = "'WTP_Logs'!A120:I120";
+  let writes = 0;
+  let corruptReadback = true;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith('/values:batchGet')) {
+      return Response.json({ valueRanges: searchParams.getAll('ranges').map(key => ({ values: cells.get(key) })) });
+    }
+    if (pathname.endsWith('/values:batchUpdate')) {
+      const { data } = JSON.parse(options.body);
+      assert.deepEqual(data.map(d => d.range), [header, range]);
+      writes++;
+      for (const item of data) cells.set(item.range, item.values);
+      if (corruptReadback) cells.get(range)[0][7] = 'OFF';
+      return Response.json({});
+    }
+    if (pathname.endsWith(':batchUpdate')) {
+      assert.deepEqual(JSON.parse(options.body).requests,
+        [{ appendDimension: { sheetId: 1, dimension: 'COLUMNS', length: 2 } }]);
+      sheets[1].properties.gridProperties.columnCount = 9;
+      return Response.json({});
+    }
+    return Response.json({ sheets });
+  });
+  const write = () => writeHistorianStationTabs('sample', 'token', { WTP_Logs: 120 }, [
+    { id: '1', section: 'wtp', timestamp: '2026-12-26T08:00:00Z', tag_id: 'WTP-RECYCLE_PUMP01_TRIP_FB',
+      value: 0, drive_status: 'ON', plc_run_input: 1 },
+  ]);
+  await assert.rejects(write, /readback failed/);
+  await assert.rejects(write, /conflicting readings/);
+  assert.deepEqual(cells.get(header), [['Drive status', 'PLC RUN input']]);
+  corruptReadback = false;
+  cells.get(range)[0][7] = 'ON';
+  assert.equal((await write()).WTP_Logs, 121);
+  assert.equal(writes, 1);
+  assert.deepEqual(cells.get(range)[0].slice(7), ['ON', 1]);
 });
 
 test('Sheets API shadow maps IST monthly slots deterministically and preserves source JSON bytes', async () => {

@@ -6,12 +6,13 @@ export type FeedbackReading = {
   timestamp: string;
   received_at?: string | null;
   mqtt_topic?: string | null;
+  drive_status?: HistoricalDriveStatus | null;
+  plc_run_input?: number | null;
   value: number | null;
 };
 
-const pairedDrives = wtpMotorFeedback.filter(drive => isPairedWtpRunTag(drive.runTag));
-const tripByRun = new Map(pairedDrives.map(drive => [drive.runTag, drive.tripTag]));
-const runByTrip = new Map(pairedDrives.map(drive => [drive.tripTag, drive.runTag]));
+const tripByRun = new Map(wtpMotorFeedback.map(drive => [drive.runTag, drive.tripTag]));
+const runByTrip = new Map(wtpMotorFeedback.map(drive => [drive.tripTag, drive.runTag]));
 
 export function historyDriveTripTag(tagId: string) {
   return tripByRun.get(tagId);
@@ -39,12 +40,22 @@ export function resolveHistoryDriveStatuses<T extends FeedbackReading>(rows: rea
     pairs.set(key, pair);
   }
   for (const { run, trip, duplicate } of pairs.values()) {
-    if (duplicate || !trip?.mqtt_topic || !trip.received_at || !Number.isFinite(Date.parse(trip.received_at))) continue;
+    if (duplicate) continue;
+    // New records carry the exact HMI indication. A later padded packet may
+    // replace a TRIP row while an earlier good RUN bit stays in the same slot.
+    const recorded = trip?.drive_status ? trip : run;
+    const status = recorded?.drive_status;
+    if (recorded && (status === 'ON' || status === 'OFF' || status === 'TRIP')) {
+      statuses.set(recorded, status);
+      continue;
+    }
+    // For old rows, derive only from matched original feedback.
+    if (!trip?.mqtt_topic || !trip.received_at || !Number.isFinite(Date.parse(trip.received_at))) continue;
     if (run && (run.mqtt_topic !== trip.mqtt_topic || run.received_at !== trip.received_at)) continue;
     if (!run || run.value === null) {
       // Show an asserted trip input on its own row. A clear trip bit by
       // itself cannot establish whether the drive was running or stopped.
-      if (trip.value === 1) statuses.set(trip, 'TRIP');
+      if (trip.value === 1 && isPairedWtpRunTag(runByTrip.get(trip.tag_id))) statuses.set(trip, 'TRIP');
       continue;
     }
     const state = resolveWtpMotorFeedback(run.value, trip.value, true, run.tag_id);

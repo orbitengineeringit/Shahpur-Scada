@@ -298,6 +298,53 @@ test('Recycle pumps and blower require a matching RUN/TRIP pair in process, card
   }
 });
 
+test('Collector stores one HMI indication per packet for all WTP motors, without rewriting raw values', () => {
+  const packet = {lastDataTime:new Date(), mqttTopic:'site'};
+  assert.equal(sharedWtp.wtpMotorFeedback.length,15);
+  for (const {runTag, tripTag, runKey} of sharedWtp.wtpMotorFeedback) {
+    const tripKey = SENSORS.find(sensor => sensor.id === tripTag).mqttKey;
+    for (const run of [0,1]) for (const trip of [0,1]) {
+      const rows = map('wtp',{[runKey]:run,[tripKey]:trip});
+      const state = wtpLive.wtpMotorIndication(wtpLive.readWtpMotorState(
+        wtpReading(runTag,run,packet),wtpReading(tripTag,trip,packet)));
+      const status = {Run:'ON',Off:'OFF',Trip:'TRIP'}[state];
+      assert.ok(status);
+      const stored = rows.filter(row => row.drive_status);
+      assert.equal(stored.length,1,runTag);
+      assert.equal(stored[0].tag_id,sharedWtp.isPairedWtpRunTag(runTag) ? tripTag : runTag);
+      assert.equal(stored[0].drive_status,status,runTag);
+      assert.equal(rows.find(row => row.tag_id===runTag).value,run);
+      assert.equal(rows.find(row => row.tag_id===tripTag).value,trip);
+    }
+  }
+  for (const fields of [{RECYCLE_PUMP01_RUN_FB:1},{RECYCLE_PUMP01_TRIP_FB:0}]) {
+    assert.equal(map('wtp',fields).some(r=>r.drive_status),false);
+  }
+});
+
+test('Stored status wins over an older RUN in the slot, and missing status does not become OFF on the chart', () => {
+  const { driveTrendPoints, driveAxis } = load('src/lib/wtpDriveTrend.ts').exports;
+  const run = 'WTP-RECYCLE_PUMP01_RUN_FB', trip = wtpHistory.historyDriveTripTag(run);
+  const at = minute => new Date(Date.UTC(2026,11,26,7,minute)).toISOString();
+  const tag = (tag_id,value,slot,received) => ({
+    tag_id,value,timestamp:at(slot),received_at:at(received),mqtt_topic:'site',
+  });
+  const older = tag(run,0,0,1);
+  const on = {...tag(trip,0,0,4),drive_status:'ON',plc_run_input:1};
+  const tripped = {...tag(trip,1,5,7),drive_status:'TRIP'};
+  const stopped = {...tag(trip,0,15,17),drive_status:'OFF'};
+  const clearOnly = tag(trip,0,20,23);
+  const rows=[clearOnly,stopped,tag(run,0,15,17),tripped,on,older];
+  const statuses=wtpHistory.resolveHistoryDriveStatuses(rows);
+  assert.equal(statuses.size,3);
+  assert.equal(statuses.has(older),false);
+  assert.equal(statuses.get(on),'ON');
+  assert.equal(wtpHistory.resolveHistoryDriveStatuses([on]).get(on),'ON');
+  const points=driveTrendPoints(rows,run,trip,statuses);
+  assert.deepEqual(Array.from(points,p=>p.value===null?null:driveAxis[p.value]),['ON','TRIP',null,'OFF',null]);
+  assert.deepEqual(Array.from(points,p=>[p.runBit,p.tripBit]),[[1,0],[undefined,1],[undefined,undefined],[0,0],[undefined,undefined]]);
+});
+
 test('Contradictory feedback never lights green or spins a motor and ROF alone does not animate', () => {
   const React = require('react');
   const { renderToStaticMarkup: render } = require('react-dom/server');
@@ -485,6 +532,7 @@ test('history and alarms asset filters isolate OHT-1 and OHT-2 and purge legacy 
   assert.equal(historyValue('WTP-CWR_VALVE1_OPEN_FB', 1).sensorType, 'Valve feedback');
   assert.equal(historyValue('WTP-FLASH_MIXER_RUN_FB', 0).valueOut, 0);
   assert.equal(historyValue('WTP-Trip1', 1).valueOut, 1);
+  assert.equal(historyValue('WTP-Pump1', 0).valueOut, 0);
   assert.equal(historyValue('OHT2-Flow', -2786.41).valueOut, -2786.41);
   assert.equal(historyValue('OHT2-Totalizer2', 46445).sensorType, 'Totalizer');
   assert.equal(historyValue('OHT2-LT', null).valueOut, '—');
@@ -1010,6 +1058,10 @@ test('SCADA All data export preserves separate archived readings and exact sourc
       timestamp: '2026-11-25T10:05:00+00:00', received_at: '2026-11-25T10:06:01.234+00:00' },
     { id: 'g', tag_id: 'WTP-RECYCLE_PUMP02_TRIP_FB', section: 'wtp', value: 1, mqtt_topic: 'site',
       timestamp: '2026-11-25T10:05:00+00:00', received_at: '2026-11-25T10:06:01.234+00:00' },
+    { id: 'h', tag_id: 'WTP-RECYCLE_PUMP01_TRIP_FB', section: 'wtp', value: 0, mqtt_topic: 'site', drive_status: 'ON', plc_run_input: 1,
+      timestamp: '2026-11-25T10:10:00+00:00', received_at: '2026-11-25T10:11:01.234+00:00' },
+    { id: 'i', tag_id: 'WTP-Pump1', section: 'wtp', value: 0, mqtt_topic: 'site', drive_status: 'OFF',
+      timestamp: '2026-11-25T10:10:00+00:00', received_at: '2026-11-25T10:11:01.234+00:00' },
   ];
   let blob;
   const react = {
@@ -1061,12 +1113,18 @@ test('SCADA All data export preserves separate archived readings and exact sourc
   assert.equal(sheet.rowCount, 4 + records.length);
   const rowNumbers = records.map((_, i) => i + 5);
   assert.equal(sheet.getCell(4, 9).value, 'Drive status');
-  const runRow = rowNumbers.find(row => String(sheet.getCell(row, 4).value).includes('RUN bit'));
+  assert.equal(sheet.getCell(4,10).value, 'PLC RUN input');
+  const inputRow = rowNumbers.find(row => sheet.getCell(row,10).value === 1);
+  assert.equal(sheet.getCell(inputRow,9).value, 'ON');
+  assert.equal(sheet.getCell(inputRow,5).value, 0);
+  const offRow = rowNumbers.find(row => sheet.getCell(row,9).value === 'OFF');
+  assert.equal(sheet.getCell(offRow,5).value, 0);
+  const runRow = rowNumbers.find(row => String(sheet.getCell(row, 4).value).includes('RUN bit') && row !== offRow);
   assert.ok(runRow);
   assert.equal(sheet.getCell(runRow, 9).value, 'TRIP');
   assert.equal(sheet.getCell(runRow, 5).value, 1);
   for (const [name, expected] of [['Recycle pump 1',null],['Recycle pump 2','TRIP']]) {
-    const tripRow = rowNumbers.find(row => String(sheet.getCell(row, 4).value).startsWith(name));
+    const tripRow = rowNumbers.find(row => String(sheet.getCell(row, 4).value).startsWith(name) && row !== inputRow);
     assert.ok(tripRow);
     assert.equal(sheet.getCell(tripRow,9).value,expected);
   }
@@ -1214,6 +1272,9 @@ test('A recognized zero-padded bank provides display feedback without confirming
     assert.equal(decoded[key],sharedWtp.WTP_PLC_RUN_INPUT);
     assert.equal(row(runId).quality,'plc_input');
     assert.equal(row(runId).value,1);
+    assert.equal(row(tripId).drive_status,'ON');
+    assert.equal(row(tripId).plc_run_input,1);
+    assert.equal(row(tripId).value,0);
     assert.equal(Object.hasOwn(evidence,runId),false);
     assert.equal(sharedWtp.resolveWtpMotorFeedback(decoded[key],0,true),undefined);
     const r=asCloud(runId), t=asCloud(tripId);
@@ -1228,6 +1289,8 @@ test('A recognized zero-padded bank provides display feedback without confirming
     assert.notEqual(wtpLive.readWtpMotorState(r,undefined),'PlcRun');
   }
   assert.equal(row('WTP-AIR_BLOWER_RUN_FB').quality,'fault');
+  assert.equal(row('WTP-AIR_BLOWER_TRIP_FB').drive_status,'TRIP');
+  assert.equal(row('WTP-AIR_BLOWER_TRIP_FB').plc_run_input,undefined);
   assert.equal(row('WTP-ROF-FB1').value,23.5882);
   assert.equal(wtpLive.readWtpMotorState(asCloud('WTP-AIR_BLOWER_RUN_FB'),asCloud('WTP-AIR_BLOWER_TRIP_FB')),'Trip');
   for (const edit of [
