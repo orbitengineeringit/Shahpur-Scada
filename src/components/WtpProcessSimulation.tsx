@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import WtpPlantDrawing from './WtpPlantDrawing';
-import { chlorineStations, recycleRunHint, recycleStations, wtpProcessReadouts, type WtpProcessActivity, type WtpReading, type WtpPumpState, type WtpValveFeedback } from '@/lib/wtpProcessActivity';
+import { chlorineStations, recycleStations, wtpProcessReadouts, type WtpProcessActivity, type WtpReading, type WtpPumpState, type WtpValveFeedback } from '@/lib/wtpProcessActivity';
 import './WtpProcessSimulation.css';
 
 const WIDTH = 1672;
@@ -57,14 +57,7 @@ function MapReading({ label, reading, decimals }: { label: string; reading: Read
 const levelFraction = (value: number) => Math.max(0, Math.min(100, value)) / 100;
 
 export function WtpDriveStatus({ state }: { state: WtpPumpState }) {
-  if (state === 'PlcRun') return (
-    <strong className="wtp-device-status wtp-feedback-warning" role="img" title={recycleRunHint} aria-label={recycleRunHint}>
-      <svg viewBox="0 0 20 18" width="1.2em" height="1.1em" aria-hidden="true">
-        <path d="M8.4 1.9a1.85 1.85 0 0 1 3.2 0l8 13.5A1.7 1.7 0 0 1 18 18H2a1.7 1.7 0 0 1-1.6-2.6Z" fill="currentColor"/>
-        <path d="M10 6v5m0 3v.1" stroke="white" strokeWidth="2.1" strokeLinecap="round"/>
-      </svg>
-    </strong>
-  );
+  if (state === 'PlcRun') return null;
   if (state === 'Fault') return <strong className="wtp-device-status" title="Check PLC feedback" aria-label="Check PLC feedback">—</strong>;
   if (state !== 'Run' && state !== 'Off' && state !== 'Trip') return null;
   const tone = state === 'Trip' ? 'alarm' : state === 'Run' ? 'running' : 'neutral';
@@ -315,8 +308,6 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
             : activity.inletFlow === null
               ? 'Inlet motion needs fresh intake flow and pump feedback.'
               : 'Inlet, filter and outlet flow are checked separately.'}</small>
-          {activity.fieldDrives.some(d => d.state === 'PlcRun') &&
-            <small title={recycleRunHint}>⚠ Recycle RUN inputs disagree.</small>}
         </div>
       </aside>
     </section>

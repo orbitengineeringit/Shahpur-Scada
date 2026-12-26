@@ -209,7 +209,7 @@ const WtpPage: React.FC = () => {
                   const trip = motor ? tagsById.get(motor.tripTag) : undefined;
                   const mismatch = reading.value === 1 && readWtpTelemetry(trip).value === 1 && isSameWtpSample(tag, trip);
                   return <FeedbackCard key={tag.id} tag={tag} name={tag.label}>
-                    <strong>{reading.value ?? reading.status}</strong>
+                    <strong>{tag.plcRunInput && reading.status === 'Fault' ? 'RUN 1 / 0' : reading.value ?? reading.status}</strong>
                     {mismatch && <span className="block text-xs">RUN and TRIP both active</span>}
                   </FeedbackCard>;
                 })}

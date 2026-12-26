@@ -1467,7 +1467,7 @@ test('Split RUN never lights up or spins the pump, clean feedback can still run 
       const badge=render(React.createElement(WtpDriveStatus,{state}));
       assert.equal(badge.replace(/<[^>]+>/g,'').trim(),expected);
       assert.equal(badge.includes('data-tone="running"'),expected==='ON');
-      assert.equal(badge.includes('wtp-feedback-warning'),expected==='');
+      if (!expected) assert.equal(badge,'');
       const saved=readings.find(row=>row.tag_id==='WTP-RECYCLE_PUMP0'+(i+1)+'_TRIP_FB');
       assert.equal(saved.drive_status,expected==='—'||!expected?undefined:expected);
       const card=render(React.createElement(machinery.WtpMotorArtwork,{name,kind:'pump',state}));
