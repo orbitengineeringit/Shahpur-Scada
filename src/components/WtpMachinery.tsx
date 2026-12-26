@@ -1,4 +1,4 @@
-import { chlorineStations, recycleStations } from '@/lib/wtpProcessActivity';
+import { chlorineStations, recycleRunHint, recycleStations, wtpMotorIndication } from '@/lib/wtpProcessActivity';
 import { SurfaceWave } from './WtpVessels';
 import { memo, useId, type CSSProperties } from 'react';
 import type { WtpProcessActivity, WtpPumpState, WtpValveFeedback } from '@/lib/wtpProcessActivity';
@@ -56,15 +56,16 @@ function Guardrail({ x, y, width, height = 38 }: { x: number; y: number; width: 
   </g>;
 }
 
-function Pump({ x, y, scale = 1, state, name, rpm, air = false }: {
+function Pump({ x, y, scale = 1, state: feedback, name, rpm, air = false }: {
   x: number; y: number; scale?: number; state: WtpPumpState; name: string; rpm: number | null;
   air?: boolean;
 }) {
+  const state = wtpMotorIndication(feedback);
   const active = state === 'Run' && rpm !== 0;
   const bladePath = air ? 'M0 -1 Q-3 -8 4 -7 Q8 -5 4 -2 L1 1Z' : 'M0 -1 Q1 -8 6 -6 Q3 -4 3 0 Z';
   return <g transform={`translate(${x} ${y}) scale(${scale})`} style={driveTiming(rpm, 1.05)}
     data-equipment={name} data-state={state}>
-    <title>{name}</title>
+    <title>{feedback === 'PlcRun' ? `${name} · ${recycleRunHint}` : name}</title>
     <ellipse cx="4" cy="22" rx="43" ry="5" fill="url(#wtp-mach-shadow)" />
     <path d="M-35 16 h70 l3 5 h-76 z" fill={steel} stroke="#485765" />
     <path d="M-24 8 h7 v8 h-10 z M13 8 h7 l4 8 H12 z" fill="#153c68" />

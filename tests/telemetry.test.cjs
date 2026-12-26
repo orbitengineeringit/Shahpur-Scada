@@ -1303,7 +1303,7 @@ function recyclePacket(edit = (_, second) => second) {
   return '{"":"id","":{' + bank(first) + ',"CWR_VALVE1_OPEN_FB":1,' + bank(second) + '},"":"1"}';
 }
 
-test('A padded register bank can report a PLC input but cannot confirm motion, runtime, or a stopped-motor alarm', () => {
+test('A recognized zero-padded bank provides display feedback without confirming runtime or a stopped-motor alarm', () => {
   const decoded = sharedWtp.decodeWtpEquipment(recyclePacket());
   const stamp = new Date();
   const evidence = {};
@@ -1343,6 +1343,45 @@ test('A padded register bank can report a PLC input but cannot confirm motion, r
   const off=sharedWtp.decodeWtpEquipment(recyclePacket(a=>{a.RECYCLE_PUMP01_RUN_FB=0}));
   assert.equal(off.RECYCLE_PUMP01_RUN_FB,0);
   assert.equal(off.RECYCLE_PUMP02_RUN_FB,sharedWtp.WTP_PLC_RUN_INPUT);
+});
+
+test('Recycle RUN lights green and spins only the reported pump, without starting the treatment path', () => {
+  const React = require('react');
+  const {renderToStaticMarkup:render}=require('react-dom/server');
+  const vessels=load('src/components/WtpVessels.tsx',{'./WtpVessels.css':{}},{React}).exports;
+  const common={'@/lib/wtpProcessActivity':wtpLive,'./WtpVessels':vessels};
+  const machinery=load('src/components/WtpMachinery.tsx',{...common,'./WtpMachinery.css':{}},{React}).exports;
+  const {WtpDriveStatus}=load('src/components/WtpProcessSimulation.tsx',{
+    ...common,'./WtpPlantDrawing':{},'./WtpProcessSimulation.css':{},
+  },{React}).exports;
+  const plant=load('src/components/WtpPlantDrawing.tsx',{...common,'./WtpMachinery':machinery},{React}).exports;
+  for(const [edit,labels] of [
+    [undefined,['ON','ON']],
+    [a=>{a.RECYCLE_PUMP01_RUN_FB=0},['OFF','ON']],
+    [a=>{a.RECYCLE_PUMP02_TRIP_FB=1},['ON','TRIP']],
+    [(a,b)=>{b.pt3=1},['—','—']],
+  ]){
+    const decoded=sharedWtp.decodeWtpEquipment(recyclePacket(edit));
+    const tags=map('wtp',decoded).map(row=>cloud.applyCloudReading(
+      wtpReading(row.tag_id,0,{lastDataTime:undefined,min:0,max:1,instrumentType:'pump'}),row));
+    const activity=wtpLive.deriveWtpProcessActivity([...tags,wtpReading('INT-Pump1',0),
+      wtpReading('INT-Pump2',0),wtpReading('INT-Flow-OUT',0),wtpReading('WTP-ROF-FB1',23.6442)]);
+    const process=render(React.createElement(plant.default,{activity,clearLevel:13,backwashLevel:33,
+      pressure1:0,pressure2:0,headerPressure:null,inletTurbidity:10}));
+    assert.doesNotMatch(process,/data-flowing="true"/);
+    for(const [i,expected] of labels.entries()){
+      const name='Recycle 0'+(i+1), state=activity.fieldDrives.find(d=>d.name===name).state;
+      const badge=render(React.createElement(WtpDriveStatus,{state}));
+      assert.equal(badge.replace(/<[^>]+>/g,'').trim(),expected);
+      assert.equal(badge.includes('data-tone="running"'),expected==='ON');
+      const card=render(React.createElement(machinery.WtpMotorArtwork,{name,kind:'pump',state}));
+      const equipment=process.split('data-equipment="'+name+'"')[1].split('data-equipment=')[0];
+      for(const svg of [card,equipment]){
+        assert.equal(svg.includes('wtp-machine-rotor--running'),expected==='ON');
+        assert.equal(svg.includes('#22ff85'),expected==='ON');
+      }
+    }
+  }
 });
 
 test('Browser MQTT clears a previous ON on mixed copies and recovers on the next valid packet', async () => {

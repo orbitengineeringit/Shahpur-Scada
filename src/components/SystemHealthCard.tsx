@@ -1,4 +1,5 @@
 import { isPumpRunTag } from '@/config/shahpurSensors';
+import { wtpMotorIndication } from '@/lib/wtpProcessActivity';
 import React, { memo, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useScada } from '@/contexts/ScadaContext';
@@ -42,7 +43,7 @@ const SystemHealthCard: React.FC<SystemHealthCardProps> = memo(({ section }) => 
     const pumpSignals = digital.filter(t => isPumpRunTag(t.id));
     const runningPumps = pumpSignals.filter(t => {
       const pair = pairs.find(motor => motor.runTag === t.id);
-      return pair ? pair.state === 'Run' : t.value > 0.5 && isOnline(t);
+      return pair ? wtpMotorIndication(pair.state) === 'Run' : t.value > 0.5 && isOnline(t);
     });
 
     // Pressure sensors
@@ -179,7 +180,7 @@ const SystemHealthCard: React.FC<SystemHealthCardProps> = memo(({ section }) => 
                 {stats.runningPumps}/{stats.totalPumps}
               </div>
               <div className="text-[10px] text-muted-foreground mt-0.5 font-medium">
-                {section === 'intake' ? 'VT Pumps' : 'Pumps running'}
+                {section === 'intake' ? 'VT Pumps' : 'Pump RUN signals'}
               </div>
             </div>
           </div>
