@@ -38,7 +38,6 @@ import { logError, logWarn } from '@/lib/errorLogger';
 import { readArchiveHistory, readArchivePage, resolveHistorianDates, type DateWindow } from '@/lib/historianArchiveClient';
 import { ALL_SENSORS } from '@/config/shahpurSensors';
 import { historyDriveBit, resolveHistoryDriveStatuses, type HistoricalDriveStatus } from '@/lib/wtpHistoryFeedback';
-import { recycleRunHint } from '@/lib/wtpProcessActivity';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -1325,10 +1324,6 @@ const HistoryPage: React.FC = () => {
                                 </div>
                               </TableCell>
                               {hasDriveStatuses && <TableCell className="py-3.5 sm:py-4 whitespace-nowrap">
-                                {log.plc_run_input === 1 && log.driveStatus !== 'TRIP' && (
-                                  <span className="mr-1.5 text-amber-700 dark:text-amber-300" role="img"
-                                    aria-label={recycleRunHint} title={recycleRunHint}>⚠</span>
-                                )}
                                 {log.driveStatus && (
                                   <span className={cn(
                                     'mr-2 inline-block rounded-md px-2 py-1 text-xs font-bold',

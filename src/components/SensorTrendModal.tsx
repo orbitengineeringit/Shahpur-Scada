@@ -547,8 +547,6 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
           {status} · {processedData.filter(point => point.driveStatus === status).length}
         </strong>)}
         <span>5-minute samples</span>
-        {processedData.some(point => point.splitRun && !point.driveStatus) &&
-          <span className="text-amber-700 dark:text-amber-300">⚠ Gaps include mismatched RUN inputs.</span>}
       </div>;
     }
     const activeZones = new Set(processedData.map(d => d.zone).filter(Boolean));
