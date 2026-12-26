@@ -767,10 +767,11 @@ const HistoryPage: React.FC = () => {
       let processed = Array.from(exportedReadings.values());
       exportedReadings.clear();
       // Resolve original packet pairs before sampling, even across export pages.
-      for (const [log, status] of resolveHistoryDriveStatuses(processed)) log.driveStatus = status;
+      const reportInterval = exportInterval === 'all' ? undefined : INTERVAL_MS[exportInterval];
+      for (const [log, status] of resolveHistoryDriveStatuses(processed, reportInterval)) log.driveStatus = status;
 
-      if (exportInterval !== 'all') {
-        const bucketMs = INTERVAL_MS[exportInterval];
+      if (reportInterval) {
+        const bucketMs = reportInterval;
         const latestByBucket = new Map<string, HistorianLog>();
         for (const log of processed) {
           const t = new Date(log.timestamp).getTime();
