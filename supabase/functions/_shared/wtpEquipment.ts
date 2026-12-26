@@ -58,8 +58,11 @@ export function isPairedWtpRunTag(id?: string) {
 
 export function resolveWtpMotorFeedback(run: unknown, trip: unknown, sameSample: boolean, runTag?: string) {
   if (isPairedWtpRunTag(runTag)) {
-    if (!sameSample || (run !== 0 && run !== 1) || (trip !== 0 && trip !== 1)) return undefined;
+    if (!sameSample) return undefined;
+    // An asserted trip input is still meaningful if the RUN copies disagree.
+    // Only the display passes runTag. Alarms still require a verified stop.
     if (trip === 1) return 'Trip';
+    if (trip !== 0 || (run !== 0 && run !== 1)) return undefined;
   }
   if (run === 1) return 'Run';
   if (run === 0) return trip === 1 && sameSample ? 'Trip' : 'Off';
@@ -68,6 +71,8 @@ export function resolveWtpMotorFeedback(run: unknown, trip: unknown, sameSample:
 const binary = new Set([...wtpAdditionalSensors.filter(s => s.type === 'digital').map(s => s.mqttKey),
   'MOTOR1_INDACTOR','MOTOR1_TRIP','MOTOR2_INDACTOR','MOTOR2_TRIP']);
 export const WTP_INVALID_FEEDBACK = 'invalid-wtp-feedback';
+export const WTP_MIXED_DIGITAL = 'mixed-wtp-digital';
+const tripInputs = new Set([...binary].filter(key => key.endsWith('TRIP_FB') || key.endsWith('_TRIP')));
 
 export function normalizeWtpFields(entries: Iterable<[string,unknown]>): Record<string,number | string> {
   const result: Record<string,number | string> = Object.create(null);
@@ -80,7 +85,12 @@ export function normalizeWtpFields(entries: Iterable<[string,unknown]>): Record<
     const previous = result[key];
     if (bad || previous === WTP_INVALID_FEEDBACK) {
       result[key] = WTP_INVALID_FEEDBACK;
-    // Repeated WTP registers use zero as a placeholder. A lone zero remains a reading.
+    } else if (binary.has(key) && previous !== undefined && previous !== value) {
+      // A zero is a valid digital state. Never vote, take the last copy, or
+      // discard the key (which could leave a previous ON active). A trip
+      // assertion remains visible even if the other bank has a zero.
+      result[key] = tripInputs.has(key) ? 1 : WTP_MIXED_DIGITAL;
+    // Analog duplicates can contain a zero placeholder. Keep genuine zeros.
     } else if (previous === undefined || previous === 0 || previous === value) {
       result[key] = value;
     } else if (value !== 0) {

@@ -192,7 +192,7 @@ export function describeHistoryReading(log: HistorianLog, sensor = historySensor
   const isFeedback = sensor?.mqttKey?.endsWith('_FB') || /^WTP-Trip[12]$/.test(log.tag_id);
   const feedback = isFeedback ? (sensor?.instrumentType === 'valve' ? 'Valve feedback' : 'Drive feedback') : undefined;
   const bit = historyDriveBit(log.tag_id);
-  const label = bit && sensor ? `${sensor.label.replace(/ (running|trip)$/i, '')} ${bit} bit`
+  const label = bit && sensor ? `${sensor.label.replace(/ (running|trip)$/i, '')} · recorded ${bit} bit`
     : log.tag_config?.label || sensor?.label || log.tag_id;
   const normalized = (label + ' ' + log.tag_id).toLowerCase();
   let sensorType = 'Other';
@@ -477,13 +477,14 @@ const HistoryPage: React.FC = () => {
       const windows = await resolveHistorianDates(startTime, endTime, controller.signal);
       const currentSize = sizeOverride ?? pageSize;
       const offset = (page - 1) * currentSize;
+      // RUN sorts immediately before TRIP. Read one neighbour on each side
+      // so a TRIP at the beginning of a page is not counted twice.
+      const lookBehind = offset > 0 ? 1 : 0;
       let total = 0;
       const rows: HistorianLog[] = [];
       for (const window of windows.reverse()) {
-        const from = Math.max(0, offset - total);
-        // RUN sorts immediately before its TRIP partner. Include a boundary
-        // row for matching, without changing the visible page or its count.
-        const limit = rows.length < currentSize ? currentSize - rows.length + 1 : 0;
+        const from = Math.max(0, offset - lookBehind - total);
+        const limit = Math.max(0, currentSize + lookBehind + 1 - rows.length);
         if (window.archived) {
           const result = await readArchiveHistory(window, archiveHistoryFilters(globalFilters.assets), from, limit, controller.signal);
           total += result.count;
@@ -512,7 +513,7 @@ const HistoryPage: React.FC = () => {
       if (controller.signal.aborted) return;
       setTotalCount(total);
       const driveStatuses = resolveHistoryDriveStatuses(rows);
-      const filteredData = rows.slice(0, currentSize).filter(log => matchesSelectedAssets(log, globalFilters.assets));
+      const filteredData = rows.slice(lookBehind, lookBehind + currentSize).filter(log => matchesSelectedAssets(log, globalFilters.assets));
       const sorted = [...filteredData].sort((a, b) => {
         const BUCKET_MS = 5 * 60 * 1000;
         const ta = Math.floor(new Date(a.timestamp).getTime() / BUCKET_MS);
@@ -844,7 +845,7 @@ const HistoryPage: React.FC = () => {
         { key: 'ts', width: 36 },
         { key: 'section', width: 16 },
         { key: 'sensor', width: 14 },
-        { key: 'label', width: 32 },
+        { key: 'label', width: 38 },
         { key: 'value', width: 14 },
         { key: 'unit', width: 10 },
         { key: 'received', width: 36 },
@@ -1314,7 +1315,7 @@ const HistoryPage: React.FC = () => {
                                     'mr-2 inline-block rounded-md px-2 py-1 text-xs font-bold',
                                     log.driveStatus === 'ON' ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                                       : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                                  )} title={log.driveStatus === 'TRIP' ? 'PLC trip input active' : undefined}>
+                                  )} title={log.driveStatus === 'TRIP' ? 'PLC trip input active' : 'Based on recorded PLC feedback'}>
                                     {log.driveStatus}
                                   </span>
                                 )}

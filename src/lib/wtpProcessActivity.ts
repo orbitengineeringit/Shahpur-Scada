@@ -81,6 +81,7 @@ export type WtpProcessActivity = {
   filterFeeds: Pair<boolean>;
   filterOutlets: Pair<boolean>;
   checkFilterFlow: boolean;
+  intakePumpsOff: boolean;
   inletFlow: Feedback;
   outletFlow: Feedback;
   clearInflow: Feedback;
@@ -169,7 +170,8 @@ export function isSameWtpSample(run?: TagData, trip?: TagData) {
 export function readWtpMotorState(runTag?: TagData, tripTag?: TagData): WtpPumpState {
   const run = readWtpTelemetry(runTag);
   const trip = readWtpTelemetry(tripTag);
-  if (isPairedWtpRunTag(runTag?.id) && run.value !== null) {
+  if (isPairedWtpRunTag(runTag?.id)) {
+    if (run.value === null && run.status !== 'Fault') return run.status;
     if (trip.value === null) return trip.status;
     if (!runTag?.mqttTopic || tripTag?.id !== runTag.id.replace(/_RUN_FB$/, '_TRIP_FB')) return 'Fault';
   }
@@ -260,7 +262,10 @@ export function deriveWtpProcessActivity(tags: readonly TagData[], mapping: WtpP
   // pumping station AND a running intake pump. ROF is local to the filter bed.
   const inlet = value(mapping.inletFlow ?? 'INT-Flow-OUT');
   const discharge = hasFlow(inlet);
-  const intakeRunning = bit('INT-Pump1') === true || bit('INT-Pump2') === true;
+  const intake1 = bit('INT-Pump1');
+  const intake2 = bit('INT-Pump2');
+  const intakeRunning = intake1 === true || intake2 === true;
+  const intakePumpsOff = intake1 === false && intake2 === false;
   const inletFlow = discharge === true && !mapping.inletFlow && !intakeRunning ? null : discharge;
   const filterFlow = two(i => value(mapping.filters?.[i]?.flow ?? (i === 0 ? 'WTP-ROF-FB1' : undefined)));
   const valves = {
@@ -276,7 +281,11 @@ export function deriveWtpProcessActivity(tags: readonly TagData[], mapping: WtpP
     const phase = mapping.filters?.[i]?.phase;
     if (phase) {
       const code = value(phase.tag);
-      return code === null ? null : phase.values[code] ?? null;
+      const mode = code === null ? null : phase.values[code] ?? null;
+      // The filter artwork shows downflow for these modes. A selected
+      // phase alone cannot establish that water is reaching the bed.
+      if ((mode === 'filter' || mode === 'rinse') && !forwardFlow[i]) return null;
+      return mode;
     }
     // A positive ROF can persist long after intake stops. Keep its measured
     // value, but don't infer an active treatment route from that value alone.
@@ -324,6 +333,7 @@ export function deriveWtpProcessActivity(tags: readonly TagData[], mapping: WtpP
     filterFeeds,
     filterOutlets,
     checkFilterFlow: hasFlow(filterFlow[0]) === true && inletFlow !== true && filters[0] === null,
+    intakePumpsOff,
     inletFlow,
     outletFlow,
     clearInflow,

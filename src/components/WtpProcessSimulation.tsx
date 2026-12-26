@@ -57,6 +57,7 @@ function MapReading({ label, reading, decimals }: { label: string; reading: Read
 const levelFraction = (value: number) => Math.max(0, Math.min(100, value)) / 100;
 
 export function WtpDriveStatus({ state }: { state: WtpPumpState }) {
+  if (state === 'Fault') return <strong className="wtp-device-status" title="Check PLC feedback" aria-label="Check PLC feedback">—</strong>;
   if (state !== 'Run' && state !== 'Off' && state !== 'Trip') return null;
   const tone = state === 'Trip' ? 'alarm' : state === 'Run' ? 'running' : 'neutral';
   return <strong className="wtp-device-status" data-tone={tone}
@@ -166,7 +167,10 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
   const filterFlow = read('filterFlow');
   const intakeDischarge = activity.rates.inlet;
   const intakeStopped = intakeDischarge === 0;
+  const pumpsOff = activity.intakePumpsOff && activity.inletFlow !== true;
   const checkFilter = activity.checkFilterFlow;
+  const intakeNote = pumpsOff ? 'Both intake pumps report OFF.'
+    : intakeStopped ? 'Intake flow is zero.' : 'Check intake flow and pump feedback.';
   const filterHead1 = read('filterHead1');
   const filterHead2 = read('filterHead2');
   const backwashLevel = read('backwashLevel');
@@ -222,7 +226,7 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
             <MapReading label="Inlet turbidity" reading={inletTurbidity} />
           </MapLabel>}
           <MapLabel x={89} y={467} active={activity.inletFlow === true}>
-            {intakeStopped ? '1 · No intake flow' : '1 · Raw Water Inlet'}
+            {pumpsOff ? '1 · Intake pumps OFF' : intakeStopped ? '1 · No intake flow' : '1 · Raw Water Inlet'}
           </MapLabel>
           <MapLabel x={241} y={578}>Raw Water Channel</MapLabel>
           <DeviceLabel x={528} y={615} name="2 · Flash Mixer" state={activity.driveStates.mixer} />
@@ -234,7 +238,7 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
             </MapLabel>
           ))}
           {(filterFlow.value !== null || filterHead1.value !== null) && <MapLabel x={1405} y={471} kind="readout">
-            <MapReading label="Flow" reading={filterFlow} />
+            <MapReading label={checkFilter ? 'ROF' : 'Flow'} reading={filterFlow} />
             <MapReading label="Loss of head" reading={filterHead1} />
           </MapLabel>}
           {filterHead2.value !== null && <MapLabel x={1405} y={649} kind="readout">
@@ -278,7 +282,8 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
             const reading = readings.get(entry.id);
             if (!reading || reading.value === null) return null;
             return <div key={entry.id} className={alwaysShown(entry) ? undefined : 'wtp-mobile-reading'}>
-              <dt>{entry.label}</dt>
+              <dt>{entry.label}{checkFilter && entry.id === wtpProcessReadouts.filterFlow.id &&
+                <strong className="block text-amber-800 dark:text-amber-300">Check ROF</strong>}</dt>
               <dd><ReadingValue reading={reading} decimals={entry.decimals} /></dd>
             </div>;
           })}
@@ -295,8 +300,8 @@ export default function WtpProcessSimulation({ paused, controls, activity, readi
           <strong>Treatment path</strong>
           <span>Raw water → Mixing</span><span>Clarification → Filters</span>
           <span>Filtered water → Chlorination</span><span>Clear water → ESR</span>
-          <small>{checkFilter && intakeStopped
-            ? 'Intake flow is zero. Filter 1 still reports flow. Check the ROF signal.'
+          <small>{checkFilter
+            ? `${intakeNote} Check Filter 1 ROF.`
             : activity.inletFlow === null
               ? 'Inlet motion needs fresh intake flow and pump feedback.'
               : 'Inlet, filter and outlet flow are checked separately.'}</small>
