@@ -72,6 +72,10 @@ const binary = new Set([...wtpAdditionalSensors.filter(s => s.type === 'digital'
   'MOTOR1_INDACTOR','MOTOR1_TRIP','MOTOR2_INDACTOR','MOTOR2_TRIP']);
 export const WTP_INVALID_FEEDBACK = 'invalid-wtp-feedback';
 export const WTP_MIXED_DIGITAL = 'mixed-wtp-digital';
+export const WTP_PLC_RUN_INPUT = 'wtp-plc-run-input';
+export function isRecycleRunTag(id: string) {
+  return id === 'WTP-RECYCLE_PUMP01_RUN_FB' || id === 'WTP-RECYCLE_PUMP02_RUN_FB';
+}
 const tripInputs = new Set([...binary].filter(key => key.endsWith('TRIP_FB') || key.endsWith('_TRIP')));
 
 export function normalizeWtpFields(entries: Iterable<[string,unknown]>): Record<string,number | string> {
@@ -104,6 +108,52 @@ export function normalizeWtpFields(entries: Iterable<[string,unknown]>): Record<
   return result;
 }
 
+// This Shahpur RTU repeats 23 registers inside its equipment packet. Recognize
+// the specific all-zero second bank, never a lone [1,0], a reversed pair,
+// a partial frame, or a second bank with any live register. This qualifies
+// the PLC indication only. Never promote it to verified motor operation.
+const recycleBank = [
+  'PT1','PT2','PT3','CWR_LT_SCALED','BACKWASH_LT_SCALED','OCFM_SCALED',
+  'RAW_PH_SCALED','RAW_TURBIDITY_SCALED','CWR_PH_SCALED','CWR_TURBIDITY_SCALED',
+  'CWR_CHLORINE_SCALED','LOH_SCALED','POST_CL02_TRIP_FB',
+  'RECYCLE_PUMP01_RUN_FB','RECYCLE_PUMP01_TRIP_FB','RECYCLE_PUMP02_RUN_FB','RECYCLE_PUMP02_TRIP_FB',
+  'SLDP_PUMP_RUN_FB','SLDP_PUMP_TRIP_FB','AIR_BLOWER_RUN_FB','AIR_BLOWER_TRIP_FB','ROF_SCALED','LOH02_SCALED',
+];
+const bankNames = new Set(recycleBank);
+const bankAliases = new Set(recycleBank.map(canonical));
+const levelKeys = ['CWR_LT_SCALED','BACKWASH_LT_SCALED'];
+
+function markRecycleInputs(entries: [string,unknown][], decoded: Record<string, number | string>) {
+  if (decoded.RECYCLE_PUMP01_RUN_FB !== WTP_MIXED_DIGITAL &&
+      decoded.RECYCLE_PUMP02_RUN_FB !== WTP_MIXED_DIGITAL) return;
+  const registers = new Map<string,number[]>();
+  for (const [name,raw] of entries) {
+    const key = name.trim().toUpperCase();
+    // Extra aliases or unexpected repeating fields may indicate a changed layout.
+    if (!bankNames.has(key) && (bankAliases.has(canonical(key)) || registers.has(key))) return;
+    const copies = registers.get(key) ?? [];
+    copies.push(engineeringNumber(raw));
+    registers.set(key,copies);
+  }
+  let activeAnalogs = 0;
+  for (const key of recycleBank) {
+    const copies = registers.get(key);
+    if (!copies || copies.length !== 2 || copies[1] !== 0 || !Number.isFinite(copies[0]) ||
+        decoded[canonical(key)] === WTP_INVALID_FEEDBACK) return;
+    if (!binary.has(key) && copies[0] > 0) activeAnalogs++;
+  }
+  // Require independent nonzero analogs including a plausible tank level.
+  if (activeAnalogs < 3 || !levelKeys.some(key => {
+    const first = registers.get(key)![0];
+    return first > 0 && first <= 100;
+  })) return;
+  for (const key of ['RECYCLE_PUMP01_RUN_FB','RECYCLE_PUMP02_RUN_FB']) {
+    if (decoded[key] === WTP_MIXED_DIGITAL && registers.get(key)![0] === 1) {
+      decoded[key] = WTP_PLC_RUN_INPUT;
+    }
+  }
+}
+
 /** Index each JSON member before parsing so duplicate names survive at every depth.
  * Accept flat readings and named/anonymous equipment banks; leave legacy shapes to their decoder. */
 export function decodeWtpEquipment(raw: string): Record<string,number | string> | undefined {
@@ -130,7 +180,9 @@ export function decodeWtpEquipment(raw: string): Record<string,number | string> 
       if (Object.values(root).some(v => v !== null && typeof v === 'object')) return;
       for (const [id,reading] of Object.entries(root)) entries.push([names[Number(id)],reading]);
     }
-    return normalizeWtpFields(entries);
+    const decoded = normalizeWtpFields(entries);
+    markRecycleInputs(entries,decoded);
+    return decoded;
   } catch {
     // A truncated equipment envelope must never fall through to legacy fragment recovery.
     return /"(?:equipment_data)?"\s*:/.test(raw) ? {} : undefined;

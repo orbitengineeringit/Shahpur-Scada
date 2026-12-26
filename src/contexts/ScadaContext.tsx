@@ -50,6 +50,8 @@ export interface TagData {
   dbId?: string;
   source?: 'mqtt' | 'simulated';
   mqttTopic?: string;
+  /** RUN input from a recognized zero-padded frame, independent of motor state. */
+  plcRunInput?: boolean;
   highSetpoint?: number;
   lowSetpoint?: number;
   alarmEmails?: string[];

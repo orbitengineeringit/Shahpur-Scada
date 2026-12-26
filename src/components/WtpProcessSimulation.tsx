@@ -57,6 +57,13 @@ function MapReading({ label, reading, decimals }: { label: string; reading: Read
 const levelFraction = (value: number) => Math.max(0, Math.min(100, value)) / 100;
 
 export function WtpDriveStatus({ state }: { state: WtpPumpState }) {
+  if (state === 'PlcRun') {
+    const detail = 'One PLC RUN reading is 1 and the duplicate is 0. Pump rotation is unverified.';
+    return <>
+      <strong className="wtp-device-status" data-tone="plc" title={detail} aria-label={`PLC ON. ${detail}`}>PLC ON</strong>
+      <small className="wtp-plc-note">Rotation unverified</small>
+    </>;
+  }
   if (state === 'Fault') return <strong className="wtp-device-status" title="Check PLC feedback" aria-label="Check PLC feedback">—</strong>;
   if (state !== 'Run' && state !== 'Off' && state !== 'Trip') return null;
   const tone = state === 'Trip' ? 'alarm' : state === 'Run' ? 'running' : 'neutral';
