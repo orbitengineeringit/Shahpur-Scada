@@ -56,6 +56,12 @@ export function resolveHistoryDriveStatuses<T extends FeedbackReading>(rows: rea
       statuses.set(recorded, status);
       continue;
     }
+    // Retain recorded legacy indications, but never backfill an intentionally
+    // withheld split RUN from another reading in this five-minute slot.
+    if (trip?.plc_run_input === 1) {
+      if (trip.value === 1) statuses.set(trip, 'TRIP');
+      continue;
+    }
     // For old rows, derive only from matched original feedback.
     if (!trip?.mqtt_topic || !trip.received_at || !Number.isFinite(Date.parse(trip.received_at))) continue;
     if (run && (run.mqtt_topic !== trip.mqtt_topic || run.received_at !== trip.received_at)) continue;

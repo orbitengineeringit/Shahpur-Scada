@@ -33,13 +33,9 @@ export const wtpProcessReadouts = {
 export type WtpFilterMode = 'idle' | 'filter' | 'air-scour' | 'backwash' | 'rinse';
 export type WtpPumpState = 'Run' | 'PlcRun' | 'Off' | 'Trip' | 'Fault' | 'Stale' | 'No data';
 
-// Only project the qualified, same-packet recycle RUN signal onto the HMI.
-// Keep the original quality for the historian, alarms and runtime calculations.
-export function wtpMotorIndication(feedback: WtpPumpState) {
-  return feedback === 'PlcRun' ? 'Run' : feedback;
-}
-
-export const recycleRunHint = 'Recycle pump motion follows the first RUN signal in a zero-padded packet. Shaft speed is not measured.';
+// The same split RUN copies persist with both intake pumps off and on.
+// Keep them for diagnostics only. Intake state and ROF cannot settle the split.
+export const recycleRunHint = 'Recycle RUN inputs disagree (1 and 0). Motor state cannot be confirmed.';
 
 export type WtpValveFeedback = {
   name: string;

@@ -61,6 +61,7 @@ interface TrendDataPoint {
   value: number | null;
   time: string;
   driveStatus?: HistoricalDriveStatus;
+  splitRun?: boolean;
   at?: number;
   runBit?: number;
   tripBit?: number;
@@ -319,7 +320,7 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
           </div>
         )}
         {dataPoint?.driveStatus ? <div className="flex gap-3 font-mono text-xs">
-          {dataPoint.runBit !== undefined && <span>RUN {dataPoint.runBit}</span>}
+          {dataPoint.runBit !== undefined && <span>RUN {dataPoint.splitRun ? '1 / 0' : dataPoint.runBit}</span>}
           {dataPoint.tripBit !== undefined && <span>TRIP {dataPoint.tripBit}</span>}
         </div> : payload.map((entry, index) => (
           <div key={index} className="flex items-center gap-1.5 text-xs py-0.5">
@@ -349,7 +350,8 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
     if (processedData.length === 0 || (driveBit && processedData.every(point => point.value === null))) {
       return (
         <div className="h-full flex items-center justify-center text-muted-foreground text-sm">
-          <p>{driveBit === 'RUN' ? 'No recorded drive status in this range' : 'No data available'}</p>
+          <p>{driveBit === 'RUN' ? processedData.some(point => point.splitRun)
+            ? 'Duplicate RUN inputs disagree (1 and 0).' : 'No recorded drive status in this range' : 'No data available'}</p>
         </div>
       );
     }
@@ -545,6 +547,8 @@ const SensorTrendModal: React.FC<SensorTrendModalProps> = ({
           {status} · {processedData.filter(point => point.driveStatus === status).length}
         </strong>)}
         <span>5-minute samples</span>
+        {processedData.some(point => point.splitRun && !point.driveStatus) &&
+          <span className="text-amber-700 dark:text-amber-300">⚠ Gaps include mismatched RUN inputs.</span>}
       </div>;
     }
     const activeZones = new Set(processedData.map(d => d.zone).filter(Boolean));

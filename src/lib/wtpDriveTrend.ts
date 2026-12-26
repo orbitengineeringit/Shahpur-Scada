@@ -9,6 +9,7 @@ type Point = {
   at: number;
   value: number | null;
   driveStatus?: HistoricalDriveStatus;
+  splitRun?: boolean;
   runBit?: number;
   tripBit?: number;
 };
@@ -45,7 +46,8 @@ export function driveTrendPoints(
        row.mqtt_topic && row.mqtt_topic === statusRow.mqtt_topic)) ? row.value ?? undefined : undefined;
     points.push({
       timestamp, at, driveStatus, value: driveStatus ? driveAxis.indexOf(driveStatus) : null,
-      runBit: statusRow?.plc_run_input ?? bit(run), tripBit: bit(trip),
+      splitRun: trip?.plc_run_input === 1,
+      runBit: trip?.plc_run_input ?? bit(run), tripBit: trip?.plc_run_input === 1 ? trip.value ?? undefined : bit(trip),
     });
   }
   return points;
