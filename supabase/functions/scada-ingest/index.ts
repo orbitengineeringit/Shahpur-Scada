@@ -1,7 +1,7 @@
 /// <reference path="./deno.d.ts" />
 // deno-lint-ignore no-import-prefix
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
-import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, resolveWtpMotorFeedback, WTP_MIXED_DIGITAL, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
+import { wtpAdditionalSensors, decodeWtpEquipment, normalizeWtpFields, resolveWtpMotorFeedback, WTP_MIXED_DIGITAL, isRecycleRunTag, WTP_PLC_RUN_INPUT, wtpMotorFeedback } from '../_shared/wtpEquipment.ts';
 import { engineeringNumber, intakeTotalizer, validateMeasurement } from '../_shared/measurement.ts';
 import { mergePacketFields, parsePayload } from '../_shared/rtuPayload.ts';
 import { completeAnalogEvidence } from '../_shared/scadaAlertEvidence.ts';
@@ -393,6 +393,13 @@ function mapReadings(msg: ParsedMessage, alertReadings?: AlertReadings) {
 
   for (const [sensor, value] of bySensor) {
     if (rows.has(sensor.id)) continue;
+    // Preserve the raw input separately from verified operating status.
+    // Only 'good' readings reach the historian and the alarm evaluator.
+    if (msg.section === 'wtp' && isRecycleRunTag(sensor.id) && msg.payload[sensor.mqttKey] === WTP_PLC_RUN_INPUT) {
+      rows.set(sensor.id, {tag_id:sensor.id, section:'wtp', value:1, quality:'plc_input',
+        received_at:msg.timestamp.toISOString(), mqtt_topic:msg.topic});
+      continue;
+    }
     // Contradictory bit copies invalidate telemetry_latest below. They aren't
     // evidence of a broken wire and must not disable analog freeze detection.
     if (alertReadings && !(msg.section === 'wtp' && msg.payload[sensor.mqttKey] === WTP_MIXED_DIGITAL)) {
@@ -546,7 +553,9 @@ Deno.serve(async (req: Request) => {
       const {data,error} = await supabase.from('telemetry_latest').select('*');
       if (error) throw error;
       const telemetry = Object.fromEntries((data || []).map(row => [row.tag_id,{
-        value:row.value,timestamp:row.received_at,quality:row.quality,section:row.section,
+        value:row.quality === 'good' ? row.value : null,
+        ...(row.quality === 'plc_input' ? {plc_run_input:row.value} : {}),
+        timestamp:row.received_at,quality:row.quality,section:row.section,
       }]));
       return new Response(JSON.stringify({success:true,mode,saved_count:0,telemetry}), {headers:{...corsHeaders,'Content-Type':'application/json'}});
     }
